@@ -1,0 +1,24 @@
+[Unit]
+Description=OpenAI Secure MCP Tunnel client (outbound only)
+After=local-mcp.service
+Requires=local-mcp.service
+ConditionPathExists=%h/.config/local-mcp/tunnel.env
+ConditionPathExists=%h/.local/state/local-mcp/tunnel-ready
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/local-mcp/tunnel.env
+ExecStartPre=%h/.local/share/local-mcp/check-tunnel-env
+ExecStart=%h/.local/bin/tunnel-client run \
+  --control-plane.api-key env:CONTROL_PLANE_API_KEY \
+  --mcp.server-url http://127.0.0.1:8765/mcp \
+  --mcp.oauth-discovery=disabled \
+  --mcp.startup-wait-timeout=60s \
+  --health.listen-addr 127.0.0.1:8080 \
+  --log.level=info
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=default.target

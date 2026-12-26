@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Local operator control for the development MCP server.
+
+Run only from an interactive local shell, never from an MCP tool.
+"""
+
+from __future__ import annotations
+
+import getpass
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import security
+
+SERVICES = ("local-mcp-tunnel.service", "local-mcp.service")
+TUNNEL_ENV = security.HOME / ".config" / "local-mcp" / "tunnel.env"
+TUNNEL_READY = security.STATE / "tunnel-ready"
+
+
+def systemctl(*args: str) -> str:
+    try:
+        r = subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=15)
+        return (r.stdout + r.stderr).strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return str(exc)
+
+
+def cmd_status() -> int:
+    print("=== Services ===")
+    for svc in SERVICES:
+        print(f"{svc}: {systemctl('is-active', svc)} (enabled: {systemctl('is-enabled', svc)})")
+    print(f"Tunnel credentials: {'configured' if TUNNEL_READY.exists() else 'NOT CONFIGURED (run mcpctl configure-tunnel)'}")
+    print("Default roots:")
+    try:
+        cfg = security.load_config()
+        for r in cfg["default_roots"]:
+            print("  -", r)
+    except Exception as exc:
+        print("  config error:", exc)
+    return 0
+
+
+def cmd_shutdown() -> int:
+    security.ensure_state_dirs()
+    security.audit("mcpctl", {"action": "shutdown"}, "operator", "ok", "services stopped")
+    print(systemctl("stop", *SERVICES))
+    print("MCP services stopped. Use 'mcpctl resume' to start them again.")
+    return 0
+
+
+def cmd_resume() -> int:
+    security.audit("mcpctl", {"action": "resume"}, "operator", "ok", "services started")
+    print("Starting services...")
+    print(systemctl("start", *SERVICES))
+    return cmd_status()
+
+
+def cmd_audit(count: int = 20) -> int:
+    if not security.AUDIT_LOG.exists():
+        print("No audit log yet.")
+        return 0
+    lines = security.AUDIT_LOG.read_text(encoding="utf-8", errors="replace").splitlines()
+    for line in lines[-max(1, count) :]:
+        try:
+            print(json.dumps(json.loads(line), ensure_ascii=False))
+        except ValueError:
+            print(line)
+    return 0
+
+
+def cmd_configure_tunnel() -> int:
+    """Enter tunnel credentials locally without printing or storing them in shell history."""
+    key = os.environ.get("CONTROL_PLANE_API_KEY", "")
+    tunnel_id = os.environ.get("CONTROL_PLANE_TUNNEL_ID", "")
+    if not tunnel_id:
+        tunnel_id = input("Tunnel ID (tunnel_...): ").strip()
+    if not key:
+        key = getpass.getpass("Restricted runtime API key (sk-..., input hidden): ").strip()
+    if not key.startswith("sk-") or len(key) < 20 or "REPLACE" in key:
+        print("Invalid runtime API key.", file=sys.stderr)
+        return 1
+    if not re.fullmatch(r"tunnel_[a-z0-9_]{32,48}", tunnel_id) or "REPLACE" in tunnel_id:
+        print("Invalid tunnel ID (expected tunnel_<32 lowercase chars> or tunnel_<4-char namespace>_<32 chars>).", file=sys.stderr)
+        return 1
+    security.ensure_state_dirs()
+    lines = [
+        "# Restricted runtime API key (Platform API Keys: Tunnels Read + Use only)",
+        f"CONTROL_PLANE_API_KEY={key}",
+        "# Tunnel ID from https://platform.openai.com/settings/organization/tunnels",
+        f"CONTROL_PLANE_TUNNEL_ID={tunnel_id}",
+    ]
+    tmp = TUNNEL_ENV.with_suffix(".env.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, TUNNEL_ENV)
+    os.chmod(TUNNEL_ENV, 0o600)
+    TUNNEL_READY.write_text("configured\n", encoding="utf-8")
+    os.chmod(TUNNEL_READY, 0o600)
+    security.audit("mcpctl", {"action": "configure-tunnel", "tunnel_id": tunnel_id}, "operator", "ok")
+    print("Tunnel credentials saved locally (mode 600). Starting tunnel service...")
+    print(systemctl("daemon-reload"))
+    print(systemctl("restart", "local-mcp-tunnel.service"))
+    return cmd_status()
+
+
+def cmd_clear_tunnel() -> int:
+    TUNNEL_READY.unlink(missing_ok=True)
+    TUNNEL_ENV.unlink(missing_ok=True)
+    security.audit("mcpctl", {"action": "clear-tunnel"}, "operator", "ok")
+    print("Tunnel credentials removed.")
+    return cmd_status()
+
+
+def help_text() -> str:
+    return """mcpctl - local operator controls (never exposed to MCP callers)
+
+Usage:
+  mcpctl status                 Show services, credentials, default roots
+  mcpctl shutdown               Stop both MCP services
+  mcpctl resume                 Start both MCP services
+  mcpctl audit [N]              Show last N audit log entries
+  mcpctl configure-tunnel        Enter tunnel_id + restricted runtime key locally (hidden input)
+  mcpctl clear-tunnel            Remove stored tunnel credentials
+"""
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help", "help"):
+        print(help_text())
+        return 0
+    cmd = args[0]
+    if cmd == "status":
+        return cmd_status()
+    if cmd == "shutdown":
+        return cmd_shutdown()
+    if cmd == "resume":
+        return cmd_resume()
+    if cmd == "audit":
+        return cmd_audit(int(args[1]) if len(args) > 1 else 20)
+    if cmd == "configure-tunnel":
+        return cmd_configure_tunnel()
+    if cmd == "clear-tunnel":
+        return cmd_clear_tunnel()
+    print(help_text(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Validate that tunnel.env contains real credentials, not placeholders."""
+
+import os
+import re
+import sys
+
+key = os.environ.get("CONTROL_PLANE_API_KEY", "")
+tunnel_id = os.environ.get("CONTROL_PLANE_TUNNEL_ID", "")
+
+if not key.startswith("sk-") or "REPLACE" in key or len(key) < 20:
+    print("check-tunnel-env: CONTROL_PLANE_API_KEY missing/placeholder (set in ~/.config/local-mcp/tunnel.env)", file=sys.stderr)
+    sys.exit(2)
+if not re.fullmatch(r"tunnel_[a-z0-9_]{32,48}", tunnel_id) or "REPLACE" in tunnel_id:
+    print("check-tunnel-env: CONTROL_PLANE_TUNNEL_ID missing/placeholder (set in ~/.config/local-mcp/tunnel.env)", file=sys.stderr)
+    sys.exit(2)
+print("check-tunnel-env: credentials present")
