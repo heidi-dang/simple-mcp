@@ -117,6 +117,8 @@ echo "Installing source into $INSTALL_DIR..."
 install -m 0755 "$SRC_DIR/server.py" "$INSTALL_DIR/server.py"
 install -m 0644 "$SRC_DIR/security.py" "$INSTALL_DIR/security.py"
 install -m 0644 "$SRC_DIR/tasks.py" "$INSTALL_DIR/tasks.py"
+install -m 0644 "$SRC_DIR/terminals.py" "$INSTALL_DIR/terminals.py"
+install -m 0644 "$SRC_DIR/projects.py" "$INSTALL_DIR/projects.py"
 install -m 0755 "$SRC_DIR/rootfs.py" "$INSTALL_DIR/rootfs.py"
 install -m 0755 "$SRC_DIR/mcpctl" "$INSTALL_DIR/mcpctl"
 install -m 0755 "$SRC_DIR/check-tunnel-env" "$INSTALL_DIR/check-tunnel-env"
@@ -178,6 +180,8 @@ data = {
         "max_entries": 10000,
         "max_tasks": 1000,
         "max_concurrent_tasks": 20,
+        "max_terminals": 8,
+        "max_terminal_output_bytes": 4194304,
     },
 }
 with open(path, "w", encoding="utf-8") as f:

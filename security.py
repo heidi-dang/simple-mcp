@@ -105,6 +105,8 @@ def load_config() -> dict[str, Any]:
         "max_entries": 10000,
         "max_tasks": 1000,
         "max_concurrent_tasks": 20,
+        "max_terminals": 8,
+        "max_terminal_output_bytes": 4194304,
     }
     limits.update(cfg.get("limits", {}))
     cfg["limits"] = limits

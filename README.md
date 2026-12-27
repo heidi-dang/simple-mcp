@@ -57,7 +57,7 @@ Environment overrides: `SIMPLE_MCP_INSTALL_DIR`, `SIMPLE_MCP_REPO_URL`,
 | Source + virtualenv | `~/.local/share/local-mcp/` |
 | Python dependencies | `~/.local/share/local-mcp/venv/` |
 | Config | `~/.config/local-mcp/config.json` |
-| State, tasks, audit log, artifacts | `~/.local/state/local-mcp/` |
+| State, tasks, audit log, artifacts, root helper socket/pid | `~/.local/state/local-mcp/` |
 | Systemd user service | `~/.config/systemd/user/local-mcp.service` |
 | Optional tunnel service | `~/.config/systemd/user/local-mcp-tunnel.service` |
 | Operator CLI | `~/.local/bin/mcpctl` → `~/.local/share/local-mcp/mcpctl` |
@@ -84,20 +84,27 @@ journalctl --user -u local-mcp.service -f
 | --- | --- |
 | `system_info` | OS, kernel, CPU, RAM, disk usage, uptime, default roots |
 | `list_files` | List any directory (root fallback for root-only paths) |
-| `read_file` | Read any text file (line range, size, SHA-256) |
+| `read_file` | Read any text file with line-range pagination (`next_start_line`), `tail=True`, optional line numbers, size, and SHA-256 |
 | `write_file` | Create, overwrite, or append any file; preserves existing mode/owner (root fallback) |
 | `edit_file` | Atomically replace exact text with diff preview, `dry_run`, and optional `expected_sha256` concurrency check |
 | `delete_path` | Delete a file or directory recursively (root fallback) |
 | `move_path` | Move or rename files/directories with optional overwrite (root fallback) |
 | `make_dir` | Create directories and parents (root fallback) |
 | `file_info` | Type, size, mode, owner, mtime, and optional SHA-256 for any path |
-| `search_files` | Search text across directories as root (skips build/cache dirs) |
+| `find_files` | Recursively find files, directories, or symlinks by glob with depth, exclude, and hidden filters |
+| `search_files` | Content search with glob/exclude filters (comma-separated), hidden files, context lines, `files_only`, per-file caps, and timeout; uses ripgrep when available with Python fallback (skips build/cache dirs) |
 | `run_command` | Run **any** shell command via `bash -lc`; bounded streaming output, artifact offload, and `background=true` task mode |
 | `git_status` | Branch, working-tree changes, last commit — works on root-only repositories too |
 | `git_summary` | One-call git overview: branch, changes, last commit, diffstat |
 | `git_diff` | Unified diff for unstaged/staged changes, optional file filter and line limit |
 | `git_log` | Recent commits with hash, author, date, and subject |
-| `run_tests` | Auto-detect pytest/unittest or run a custom test command in any directory |
+| `detect_project` | Detect languages, package managers, frameworks, config files, entrypoints, and suggested test/build/lint/format/dev commands |
+| `run_tests` | Auto-detect pytest/unittest, npm/pnpm/yarn/bun, go, cargo, maven/gradle, ruby, php, dotnet, cmake/make; supports `test_command`, `extra_args`, `background`, and parsed `test_summary` |
+| `terminal_start` | Start a persistent interactive PTY shell or command session (root-only cwd supported) |
+| `terminal_read` | Read incremental output by cursor with wait timeout, bounded bytes, `has_more`, dropped chars, and exit status |
+| `terminal_write` | Send input to a terminal session (`enter=false` for raw characters such as partial prompts or control keys) |
+| `terminal_kill` | Terminate a terminal session and its process group (SIGTERM then SIGKILL) |
+| `terminal_list` | List active and exited terminal sessions with pid, cwd, status, and buffer sizes |
 | `opencode_task` | Delegate an asynchronous development task to the local [OpenCode](https://opencode.ai/) CLI |
 | `task_status` | Poll progress and bounded output tail for any background task |
 | `wait_for_task` | Wait up to 60 seconds for a background task to finish |
@@ -113,6 +120,9 @@ Example calls once connected:
 {"tool": "write_file", "arguments": {"path": "/etc/myapp/config.toml", "content": "..."}}
 {"tool": "edit_file", "arguments": {"path": "~/Workspace/app/src/main.py", "old_text": "DEBUG = True", "new_text": "DEBUG = False", "dry_run": true}}
 {"tool": "git_summary", "arguments": {"path": "~/Workspace/app"}}
+{"tool": "detect_project", "arguments": {"path": "~/Workspace/app"}}
+{"tool": "run_tests", "arguments": {"path": "~/Workspace/app", "extra_args": "-q", "background": true}}
+{"tool": "terminal_start", "arguments": {"command": "npm run dev", "cwd": "~/Workspace/app"}}
 {"tool": "opencode_task", "arguments": {"prompt": "Add pytest coverage for utils.py", "path": "~/Workspace/app"}}
 ```
 
@@ -191,7 +201,9 @@ leave the machine except as required by `tunnel-client`.
     "max_search_results": 10000,
     "max_entries": 10000,
     "max_tasks": 1000,
-    "max_concurrent_tasks": 20
+    "max_concurrent_tasks": 20,
+    "max_terminals": 8,
+    "max_terminal_output_bytes": 4194304
   }
 }
 ```
@@ -204,6 +216,9 @@ leave the machine except as required by `tunnel-client`.
   - `max_output_bytes`: inline preview cap per stream (default 256 KiB).
   - `max_capture_bytes`: maximum bytes captured per stream before discard (default 32 MiB).
   - `max_task_output_bytes`: maximum log size retained per background task (default 4 MiB).
+  - `max_terminals`: maximum number of interactive PTY terminal sessions (default 8).
+  - `max_terminal_output_bytes`: per-terminal output ring buffer size in characters (default 4 MiB).
+    Older output is dropped and reported via `dropped_chars` in `terminal_read`.
   - When command output exceeds the inline cap, the full captured output is saved under
     `~/.local/state/local-mcp/artifacts/` and the response includes the artifact path.
 - Audit entries are written asynchronously to `~/.local/state/local-mcp/audit.jsonl` so logging does
@@ -227,6 +242,12 @@ sudo chmod 440 /etc/sudoers.d/$USER-nopasswd
 
 Without passwordless sudo, the server still works as your normal user; only root-only operations will
 fail with permission errors.
+
+For root-only filesystem operations the server auto-starts a persistent privileged helper daemon
+(`sudo -n <venv-python> rootfs.py serve`) over `~/.local/state/local-mcp/rootfs.sock`. It validates a
+version handshake, auto-restarts or replaces stale/wedged helpers, and falls back to the one-shot CLI
+helper if the socket is unreachable. Its PID and log live at `rootfs.pid` and `rootfs-daemon.log` in
+the state directory.
 
 ### OpenCode delegation
 
@@ -276,7 +297,10 @@ journalctl --user -u local-mcp.service -f
 │  server.py                                                   │
 │   ├── security.py   paths / config / env / audit helpers     │
 │   ├── tasks.py      async task registry                      │
-│   └── rootfs.py     sudo helper for root-only filesystem ops │
+│   ├── terminals.py  PTY session manager                      │
+│   ├── projects.py   project detection / test summary parser  │
+│   └── rootfs.py     root helper daemon + one-shot CLI        │
+│                      (sudo, Unix socket in state dir)        │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -285,8 +309,11 @@ Components:
 - `server.py` — FastMCP streamable-HTTP server and tool definitions.
 - `security.py` — path resolution, config loading, environment, audit logging, output truncation;
   intentionally contains no allowlist/denylist/approval/secret-redaction restrictions.
-- `rootfs.py` — privileged filesystem helper invoked via `sudo -n` for root-only list/read/write/search.
-- `tasks.py` — async task registry for `opencode_task` / `task_status`.
+- `rootfs.py` — privileged filesystem helper for root-only list/read/write/search/find/info; runs as a
+  persistent Unix-socket daemon via `sudo -n` with a one-shot CLI fallback.
+- `tasks.py` — async task registry for `opencode_task`, `run_command`, and `run_tests` background jobs.
+- `terminals.py` — interactive PTY session manager with cursor-based reads and bounded output buffers.
+- `projects.py` — project type/command detection and parsing of test runner output into `test_summary`.
 - `mcpctl` — local operator CLI.
 - `check-tunnel-env` — validates tunnel credentials in `tunnel.env` before starting the tunnel service.
 - `systemd/` — user service unit templates.
@@ -304,8 +331,9 @@ Simple MCP is designed for a **trusted single-user developer machine**. By desig
 - **No approval prompts.** `opencode_task`, package installs, network tools, and destructive commands
   do not require per-call approval.
 - **No secret scanning or redaction.** Tool output and audit arguments are stored/returned verbatim.
-- **Root-capable file tools.** `list_files`, `read_file`, `write_file`, and `search_files` fall back to
-  a passwordless-sudo helper when the service user cannot access a path.
+- **Root-capable file and dev tools.** `list_files`, `read_file`, `write_file`, `edit_file`,
+  `file_info`, `find_files`, `search_files`, `detect_project`, `run_tests`, and `terminal_*` fall back
+  to passwordless sudo / the root helper when the service user cannot access a path.
 - **Audit logging remains enabled.** Every tool call is appended to
   `~/.local/state/local-mcp/audit.jsonl` (mode `600`, rotated at 5 MB).
 - **Localhost-only by default.** The MCP server has no authentication and binds only to `127.0.0.1`.
@@ -324,8 +352,9 @@ services with `mcpctl shutdown` when not needed.
 - Python 3.10+ with `venv` (installer offers to install `python3-venv` on apt systems)
 - `git` or `curl` + `tar` to download the source
 - Optional: `~/.opencode/bin/opencode` for `opencode_task`
+- Optional: `ripgrep` (`rg`) for faster `search_files` (a Python scanner is used otherwise)
 - Optional: OpenAI `tunnel-client` at `~/.local/bin/tunnel-client` for ChatGPT/remote access
-- Optional: passwordless `sudo` for root-only paths
+- Optional: passwordless `sudo` for root-only paths, root helper daemon, and root-only terminals
 
 Manual start without systemd:
 
@@ -338,7 +367,7 @@ Manual start without systemd:
 ## Development & testing
 
 ```bash
-python3 -m py_compile server.py security.py tasks.py rootfs.py mcpctl test_tools.py
+python3 -m py_compile server.py security.py tasks.py rootfs.py terminals.py projects.py mcpctl test_tools.py
 ~/.local/share/local-mcp/venv/bin/python ~/.local/share/local-mcp/test_tools.py
 ```
 
@@ -381,6 +410,7 @@ Or from a checkout:
 | Service not active | `systemctl --user status local-mcp.service` and `journalctl --user -u local-mcp.service -n 100` |
 | Port 8765 in use | Change `port` in `~/.config/local-mcp/config.json` and restart the service |
 | Root-only file access denied | Enable passwordless sudo (see [Root access](#root-access)) |
+| Root helper errors or slow root reads | Check `~/.local/state/local-mcp/rootfs-daemon.log`; the server restarts stale helpers automatically |
 | `opencode_task` not found | Install OpenCode at `~/.opencode/bin/opencode` or adjust `OPENCODE_BIN` in `security.py` |
 | Tunnel not connecting | Check `~/.local/bin/tunnel-client`, run `mcpctl configure-tunnel`, then `systemctl --user restart local-mcp-tunnel.service` |
 | Service stops in a headless/SSH session | Enable lingering: `loginctl enable-linger "$USER"` |

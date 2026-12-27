@@ -28,6 +28,20 @@ if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/d
   systemctl --user daemon-reload >/dev/null 2>&1 || true
 fi
 
+# Stop the persistent root filesystem helper if it is still running.
+PID_FILE="$STATE_DIR/rootfs.pid"
+if [ -f "$PID_FILE" ]; then
+  PID="$(tr -dc '0-9' < "$PID_FILE" || true)"
+  if [ -n "$PID" ] && [ -r "/proc/$PID/cmdline" ] && grep -aq 'rootfs.py' "/proc/$PID/cmdline"; then
+    sudo -n kill "$PID" >/dev/null 2>&1 || kill "$PID" >/dev/null 2>&1 || true
+    sleep 0.3
+    if [ -d "/proc/$PID" ]; then
+      sudo -n kill -9 "$PID" >/dev/null 2>&1 || true
+    fi
+  fi
+fi
+rm -f "$STATE_DIR/rootfs.sock" "$STATE_DIR/rootfs.pid" "$STATE_DIR/rootfs-daemon.log"
+
 rm -f "$BIN_DIR/mcpctl"
 rm -rf "$INSTALL_DIR"
 

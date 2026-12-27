@@ -17,7 +17,9 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -29,13 +31,19 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import projects
 import security
 import tasks
+import terminals
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
+ROOTFS_VERSION = "2.0.0"
 ROOTFS_HELPER = Path(__file__).resolve().parent / "rootfs.py"
+ROOTFS_SOCKET = security.STATE / "rootfs.sock"
+ROOTFS_PID = security.STATE / "rootfs.pid"
+ROOTFS_LOG = security.STATE / "rootfs-daemon.log"
 security.ensure_state_dirs()
 CFG = security.load_config()
 tasks.init_registry()
@@ -46,8 +54,10 @@ server = FastMCP(
         "Local development MCP server with full access to this computer. The service user "
         "has passwordless sudo (use `sudo -n ...` in run_command) and the filesystem tools "
         "transparently use sudo when a path is only accessible to root. Use "
-        "list_files/read_file/search_files before write_file. run_command accepts arbitrary "
+        "list_files/read_file/search_files/find_files before write_file. run_command accepts arbitrary "
         "shell commands, including pipes, redirects, network and package-management tools. "
+        "terminal_start opens persistent interactive PTY sessions. detect_project inspects "
+        "project conventions and run_tests can execute detected or custom test commands. "
         "opencode_task can delegate development tasks asynchronously."
     ),
     host=CFG["host"],
@@ -67,8 +77,53 @@ def _ok(tool: str, args: dict[str, Any], result: dict[str, Any], t0: float, deci
     return result
 
 
-def _rootfs(action: str, payload: dict[str, Any], timeout: int = 120) -> dict[str, Any]:
-    """Run a filesystem operation as root via the passwordless sudo helper."""
+class _RootfsUnavailable(RuntimeError):
+    pass
+
+
+_rootfs_start_lock = threading.Lock()
+_rootfs_verified = False
+
+
+def _rootfs_recv_exact(sock: socket.socket, n: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("rootfs helper closed connection")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _rootfs_socket_call(action: str, payload: dict[str, Any], timeout: float = 120) -> dict[str, Any]:
+    security.ensure_state_dirs()
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(max(0.5, float(timeout)))
+    try:
+        try:
+            sock.connect(str(ROOTFS_SOCKET))
+        except OSError as exc:
+            raise _RootfsUnavailable(str(exc)) from exc
+        data = json.dumps({"action": action, "payload": payload}, ensure_ascii=False).encode("utf-8")
+        try:
+            sock.sendall(struct.pack("!Q", len(data)) + data)
+            hdr = _rootfs_recv_exact(sock, 8)
+            (length,) = struct.unpack("!Q", hdr)
+            if length > 600 * 1024 * 1024:
+                raise RuntimeError("rootfs helper response too large")
+            body = _rootfs_recv_exact(sock, int(length))
+        except (OSError, ConnectionError, TimeoutError) as exc:
+            raise RuntimeError(f"rootfs helper request failed: {exc}") from exc
+        return json.loads(body.decode("utf-8", errors="replace"))
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def _rootfs_cli(action: str, payload: dict[str, Any], timeout: int = 120) -> dict[str, Any]:
+    """Fallback one-shot helper invocation when the persistent daemon is unavailable."""
     proc = subprocess.run(
         ["sudo", "-n", sys.executable, str(ROOTFS_HELPER), action],
         input=json.dumps(payload).encode("utf-8"),
@@ -85,22 +140,272 @@ def _rootfs(action: str, payload: dict[str, Any], timeout: int = 120) -> dict[st
     return json.loads(proc.stdout.decode("utf-8", errors="replace"))
 
 
+def _rootfs_ping(timeout: float = 1.0) -> dict[str, Any] | None:
+    try:
+        res = _rootfs_socket_call("ping", {}, timeout=timeout)
+    except Exception:
+        return None
+    if isinstance(res, dict) and res.get("ok"):
+        return res
+    return None
+
+
+def _rootfs_pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _rootfs_is_helper_pid(pid: int) -> bool:
+    if pid <= 1 or pid == os.getpid():
+        return False
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+    cmd = raw.decode("utf-8", errors="replace")
+    return "rootfs.py" in cmd and "serve" in cmd
+
+
+def _rootfs_kill_pid(pid: int, force: bool = False) -> None:
+    subprocess.run(
+        ["sudo", "-n", "/bin/kill", "-KILL" if force else "-TERM", str(pid)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=security.clean_env(),
+        cwd="/",
+        timeout=5,
+        check=False,
+    )
+
+
+def _rootfs_stop_stale(known_pid: int | None = None) -> None:
+    candidates: list[tuple[str, int]] = []
+    if known_pid:
+        try:
+            candidates.append(("socket", int(known_pid)))
+        except (TypeError, ValueError):
+            pass
+    try:
+        pid_text = ROOTFS_PID.read_text(encoding="utf-8").strip()
+        if pid_text.isdigit():
+            candidates.append(("pidfile", int(pid_text)))
+    except OSError:
+        pass
+    seen: set[int] = set()
+    for source, pid in candidates:
+        if pid in seen or pid <= 1 or pid == os.getpid():
+            continue
+        seen.add(pid)
+        if source == "pidfile" and not _rootfs_is_helper_pid(pid):
+            continue
+        _rootfs_kill_pid(pid, force=False)
+        deadline = time.monotonic() + 0.6
+        while time.monotonic() < deadline and _rootfs_pid_alive(pid):
+            time.sleep(0.05)
+        if _rootfs_pid_alive(pid):
+            _rootfs_kill_pid(pid, force=True)
+    try:
+        if ROOTFS_SOCKET.exists() or ROOTFS_SOCKET.is_symlink():
+            ROOTFS_SOCKET.unlink()
+    except OSError:
+        pass
+    try:
+        ROOTFS_PID.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _rootfs_start_daemon() -> None:
+    security.ensure_state_dirs()
+    log_fd: int | None = None
+    try:
+        log_fd = os.open(ROOTFS_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        subprocess.Popen(
+            ["sudo", "-n", sys.executable, str(ROOTFS_HELPER), "serve", str(ROOTFS_SOCKET)],
+            stdin=subprocess.DEVNULL,
+            stdout=log_fd,
+            stderr=log_fd,
+            env=security.clean_env(),
+            cwd="/",
+            start_new_session=True,
+            close_fds=True,
+        )
+    finally:
+        if log_fd is not None:
+            try:
+                os.close(log_fd)
+            except OSError:
+                pass
+
+
+def _rootfs_ensure() -> None:
+    global _rootfs_verified
+    if _rootfs_verified:
+        return
+    with _rootfs_start_lock:
+        if _rootfs_verified:
+            return
+        ping = _rootfs_ping(1.0)
+        if ping and ping.get("version") == ROOTFS_VERSION:
+            _rootfs_verified = True
+            return
+        stale_pid = None
+        if ping and ping.get("pid"):
+            try:
+                stale_pid = int(ping["pid"])
+            except (TypeError, ValueError):
+                stale_pid = None
+        _rootfs_stop_stale(stale_pid)
+        try:
+            _rootfs_start_daemon()
+        except Exception as exc:
+            raise _RootfsUnavailable(f"failed to start rootfs helper: {exc}") from exc
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            ping = _rootfs_ping(0.5)
+            if ping and ping.get("version") == ROOTFS_VERSION:
+                _rootfs_verified = True
+                return
+            time.sleep(0.05)
+        raise _RootfsUnavailable("rootfs helper daemon did not become ready")
+
+
+def _rootfs(action: str, payload: dict[str, Any], timeout: int = 120) -> dict[str, Any]:
+    """Run a filesystem operation via the persistent root helper daemon.
+
+    Falls back to the one-shot sudo helper only when the daemon cannot be reached
+    before a request is sent.
+    """
+    global _rootfs_verified
+    for attempt in (0, 1):
+        try:
+            _rootfs_ensure()
+        except _RootfsUnavailable:
+            _rootfs_verified = False
+            if attempt == 0:
+                continue
+            return _rootfs_cli(action, payload, timeout)
+        try:
+            return _rootfs_socket_call(action, payload, timeout)
+        except _RootfsUnavailable:
+            _rootfs_verified = False
+            if attempt == 0:
+                continue
+            return _rootfs_cli(action, payload, timeout)
+        except RuntimeError:
+            _rootfs_verified = False
+            raise
+    return _rootfs_cli(action, payload, timeout)
+
+
 def _is_dir_any(path: Path) -> bool:
     try:
         return stat.S_ISDIR(os.stat(path).st_mode)
     except PermissionError:
-        chk = subprocess.run(
-            ["sudo", "-n", "test", "-d", str(path)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=security.clean_env(),
-            cwd="/",
-            check=False,
-        )
-        return chk.returncode == 0
+        info = _rootfs("info", {"path": str(path)})
+        return bool(info.get("ok") and info.get("type") == "dir")
     except OSError:
         return False
+
+
+def _is_file_any(path: Path) -> bool:
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except PermissionError:
+        info = _rootfs("info", {"path": str(path)})
+        return bool(info.get("ok") and info.get("type") == "file")
+    except OSError:
+        return False
+
+
+def _exists_any(path: Path) -> bool:
+    try:
+        os.stat(path)
+        return True
+    except FileNotFoundError:
+        return False
+    except PermissionError:
+        info = _rootfs("info", {"path": str(path)})
+        return bool(info.get("ok"))
+    except OSError:
+        return False
+
+
+def _list_entries_any(path: Path, max_entries: int = 2000) -> list[dict[str, Any]]:
+    try:
+        entries: list[dict[str, Any]] = []
+        with os.scandir(path) as it:
+            items = sorted(it, key=lambda e: e.name.lower())
+        for e in items:
+            try:
+                st = e.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            kind = "symlink" if e.is_symlink() else ("dir" if stat.S_ISDIR(st.st_mode) else "file")
+            entries.append({
+                "name": e.name,
+                "type": kind,
+                "size": st.st_size,
+                "modified": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(st.st_mtime)),
+            })
+            if len(entries) >= max_entries:
+                break
+        return entries
+    except PermissionError:
+        res = _rootfs("list", {"path": str(path), "max_entries": max_entries})
+        if not res.get("ok"):
+            raise RuntimeError(res.get("error", "List failed"))
+        return list(res.get("entries", []))
+
+
+def _read_text_any(path: Path, max_bytes: int = 262144) -> str:
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raw = raw[:max_bytes]
+    except PermissionError:
+        res = _rootfs("read", {"path": str(path), "max_bytes": max_bytes})
+        if not res.get("ok"):
+            return ""
+        raw = base64.b64decode(res.get("content_b64", ""))
+    except OSError:
+        return ""
+    return raw.decode("utf-8", errors="replace")
+
+
+def _find_rg() -> str | None:
+    rg = security.shutil_which("rg")
+    if rg:
+        return rg
+    try:
+        env_path = security.clean_env().get("PATH", "")
+        rg = shutil.which("rg", path=env_path)
+        if rg:
+            return rg
+    except Exception:
+        pass
+    return None
+
+
+def _detect_project_any(root: Path) -> dict[str, Any]:
+    entries = _list_entries_any(root, max_entries=2000)
+
+    def read_text(p: Path) -> str:
+        return _read_text_any(p)
+
+    def exists(p: Path) -> bool:
+        return _exists_any(p)
+
+    return projects.detect_project(root, entries, read_text, exists)
 
 
 def _sha256_file(path: Path) -> str:
@@ -485,12 +790,30 @@ def list_files(path: str = ".", max_entries: int = 200) -> dict[str, Any]:
 
 @server.tool(
     title="Read file",
-    description="Read any file on the local computer, with root access for restricted files.",
+    description=(
+        "Read any text file with root access for restricted files. Supports line-range pagination "
+        "(start_line/max_lines -> next_start_line), tail=true to read the last max_lines lines, "
+        "and optional line_numbers prefixes."
+    ),
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
 )
-def read_file(path: str, start_line: int = 1, max_lines: int = 400) -> dict[str, Any]:
+def read_file(
+    path: str,
+    start_line: int = 1,
+    max_lines: int = 400,
+    tail: bool = False,
+    line_numbers: bool = False,
+    include_sha256: bool = True,
+) -> dict[str, Any]:
     t0 = time.monotonic()
-    args = {"path": path, "start_line": start_line, "max_lines": max_lines}
+    args = {
+        "path": path,
+        "start_line": start_line,
+        "max_lines": max_lines,
+        "tail": tail,
+        "line_numbers": line_numbers,
+        "include_sha256": include_sha256,
+    }
     try:
         security.check_emergency_stop()
         target = security.resolve_path(path, CFG["default_roots"], must_exist=True)
@@ -515,20 +838,44 @@ def read_file(path: str, start_line: int = 1, max_lines: int = 400) -> dict[str,
             return _error("read_file", args, "Read failed", t0=t0)
         if b"\x00" in raw:
             return _error("read_file", args, "Binary file; only text source files are supported", t0=t0)
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8", errors="replace")
         lines = text.splitlines()
-        start = max(1, int(start_line))
-        count = max(1, min(int(max_lines), 1000))
-        selected = lines[start - 1 : start - 1 + count]
-        result = {
+        total = len(lines)
+        count = max(1, min(int(max_lines), 2000))
+        if tail:
+            start = max(1, total - count + 1) if total else 1
+            selected = lines[start - 1: total] if total else []
+            end_line = start + len(selected) - 1 if selected else start - 1
+            has_more = False
+            truncated = start > 1 if total else False
+            next_start = None
+            mode = "tail"
+        else:
+            start = max(1, int(start_line))
+            selected = lines[start - 1: start - 1 + count]
+            end_line = start + len(selected) - 1 if selected else start - 1
+            has_more = start - 1 + len(selected) < total
+            truncated = has_more
+            next_start = start + len(selected) if has_more else None
+            mode = "range"
+        if line_numbers:
+            content = "\n".join(f"{start + i}: {line}" for i, line in enumerate(selected))
+        else:
+            content = "\n".join(selected)
+        result: dict[str, Any] = {
             "ok": True,
             "path": str(target),
             "size_bytes": size,
-            "total_lines": len(lines),
+            "total_lines": total,
             "start_line": start,
-            "sha256": hashlib.sha256(raw).hexdigest(),
-            "content": "\n".join(selected),
-            "truncated": start - 1 + count < len(lines),
+            "end_line": end_line,
+            "mode": mode,
+            "line_numbers": line_numbers,
+            "sha256": hashlib.sha256(raw).hexdigest() if include_sha256 else None,
+            "content": content,
+            "has_more": has_more,
+            "next_start_line": next_start,
+            "truncated": truncated,
         }
         return _ok("read_file", args, result, t0)
     except Exception as exc:
@@ -787,8 +1134,77 @@ SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", ".pytest_ca
 
 
 @server.tool(
+    title="Find files",
+    description=(
+        "Recursively find files, directories, or symlinks by glob without scanning file contents. "
+        "Supports depth limit, hidden entries, exclude globs, and root-only paths."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
+)
+def find_files(
+    path: str = ".",
+    glob: str | None = None,
+    exclude: str | None = None,
+    type: str = "file",
+    max_depth: int = 10,
+    include_hidden: bool = False,
+    max_results: int = 200,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    args = {
+        "path": path,
+        "glob": glob,
+        "exclude": exclude,
+        "type": type,
+        "max_depth": max_depth,
+        "include_hidden": include_hidden,
+        "max_results": max_results,
+    }
+    try:
+        security.check_emergency_stop()
+        kind = str(type).lower()
+        if kind not in ("file", "dir", "symlink", "any"):
+            return _error("find_files", args, "type must be file, dir, symlink, or any", t0=t0)
+        limit = max(1, min(int(max_results), int(CFG["limits"]["max_entries"])))
+        depth = max(0, min(int(max_depth), 50))
+        start = security.resolve_path(path, CFG["default_roots"], must_exist=True)
+        if not _is_dir_any(start):
+            return _error("find_files", args, "Path is not a directory", t0=t0)
+        res = _rootfs("find", {
+            "path": str(start),
+            "glob": glob,
+            "exclude": exclude,
+            "type": kind,
+            "max_depth": depth,
+            "hidden": bool(include_hidden),
+            "max_results": limit,
+        }, timeout=60)
+        if not res.get("ok"):
+            return _error("find_files", args, res.get("error", "Find failed"), t0=t0)
+        result = {
+            "ok": True,
+            "path": res.get("path", str(start)),
+            "glob": glob,
+            "exclude": exclude,
+            "type": kind,
+            "results": res.get("results", []),
+            "count": int(res.get("count", 0)),
+            "truncated": bool(res.get("truncated", False)),
+            "scanned_dirs": int(res.get("scanned_dirs", 0)),
+            "scanned_entries": int(res.get("scanned_entries", 0)),
+        }
+        return _ok("find_files", args, result, t0)
+    except Exception as exc:
+        return _error("find_files", args, f"{type(exc).__name__}: {exc}", t0=t0)
+
+
+@server.tool(
     title="Search files",
-    description="Search text contents of any files on the local computer, including root-only paths.",
+    description=(
+        "Search text contents of any files on the local computer, including root-only paths. "
+        "Uses ripgrep when available with a Python fallback. Supports glob/exclude filters, hidden "
+        "files, files_only mode, context lines, per-file caps, and a timeout."
+    ),
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
 )
 def search_files(
@@ -797,40 +1213,100 @@ def search_files(
     regex: bool = False,
     case_sensitive: bool = False,
     max_results: int = 100,
+    glob: str | None = None,
+    exclude: str | None = None,
+    include_hidden: bool = False,
+    files_only: bool = False,
+    context_lines: int = 0,
+    max_file_size: int = 524288,
+    max_matches_per_file: int = 0,
+    timeout: int = 30,
 ) -> dict[str, Any]:
     t0 = time.monotonic()
-    args = {"query": query, "path": path, "regex": regex, "case_sensitive": case_sensitive, "max_results": max_results}
+    args = {
+        "query": query,
+        "path": path,
+        "regex": regex,
+        "case_sensitive": case_sensitive,
+        "max_results": max_results,
+        "glob": glob,
+        "exclude": exclude,
+        "include_hidden": include_hidden,
+        "files_only": files_only,
+        "context_lines": context_lines,
+        "max_file_size": max_file_size,
+        "max_matches_per_file": max_matches_per_file,
+        "timeout": timeout,
+    }
     try:
         security.check_emergency_stop()
         if not isinstance(query, str) or not 1 <= len(query) <= 256:
             return _error("search_files", args, "query must be 1-256 characters", t0=t0)
         limit = max(1, min(int(max_results), int(CFG["limits"]["max_search_results"])))
+        ctx = max(0, min(int(context_lines), 10))
+        per_file = max(0, min(int(max_matches_per_file), 10000))
+        max_size = max(1024, min(int(max_file_size), 100 * 1024 * 1024))
+        t = max(1, min(int(timeout), 120))
         start = security.resolve_path(path, CFG["default_roots"], must_exist=True)
         try:
             re.compile(query if regex else re.escape(query), 0 if case_sensitive else re.IGNORECASE)
         except re.error as exc:
             return _error("search_files", args, f"Invalid regex: {exc}", t0=t0)
-        res = _rootfs("search", {
+        payload = {
             "query": query,
             "path": str(start),
             "regex": regex,
             "case_sensitive": case_sensitive,
             "max_results": limit,
-        })
+            "glob": glob,
+            "exclude": exclude,
+            "hidden": bool(include_hidden),
+            "files_only": bool(files_only),
+            "context_lines": ctx,
+            "max_file_size": max_size,
+            "max_matches_per_file": per_file,
+            "timeout": t,
+            "rg_path": _find_rg(),
+        }
+        res = _rootfs("search", payload, timeout=t + 15)
         if not res.get("ok"):
             return _error("search_files", args, res.get("error", "Search failed"), t0=t0)
         result = {
             "ok": True,
             "query": query,
             "path": res.get("path", str(start)),
+            "backend": res.get("backend", "python"),
             "matches": res.get("matches", []),
             "match_count": int(res.get("match_count", 0)),
             "files_scanned": int(res.get("files_scanned", 0)),
             "truncated": bool(res.get("truncated", False)),
+            "timed_out": bool(res.get("timed_out", False)),
         }
         return _ok("search_files", args, result, t0)
     except Exception as exc:
         return _error("search_files", args, f"{type(exc).__name__}: {exc}", t0=t0)
+
+
+@server.tool(
+    title="Detect project",
+    description=(
+        "Inspect a directory and detect languages, package managers, frameworks, config files, "
+        "entrypoints, and suggested test/build/lint/format/dev commands. Works on root-only paths."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
+)
+def detect_project(path: str = ".") -> dict[str, Any]:
+    t0 = time.monotonic()
+    args = {"path": path}
+    try:
+        security.check_emergency_stop()
+        target = security.resolve_path(path, CFG["default_roots"], must_exist=True)
+        if not _is_dir_any(target):
+            return _error("detect_project", args, "Path is not a directory", t0=t0)
+        info = _detect_project_any(target)
+        return _ok("detect_project", args, {"ok": True, **info}, t0)
+    except Exception as exc:
+        return _error("detect_project", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
 @server.tool(
@@ -1071,75 +1547,124 @@ def git_log(path: str = ".", count: int = 10, file: str | None = None) -> dict[s
         return _error("git_log", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
+def _has_python_tests_any(workdir: Path) -> bool:
+    if os.access(workdir, os.R_OK | os.X_OK):
+        base_depth = len(workdir.parts)
+        for dirpath, dirnames, filenames in os.walk(workdir):
+            current = Path(dirpath)
+            if len(current.parts) - base_depth >= 12:
+                dirnames[:] = []
+            else:
+                dirnames[:] = [
+                    d for d in dirnames
+                    if d not in SKIP_DIRS and not d.startswith(".")
+                ]
+            for fname in filenames:
+                if (fname.startswith("test_") or fname.endswith("_test.py")) and fname.endswith(".py"):
+                    return True
+        return False
+    for pattern in ("test_*.py", "*_test.py"):
+        try:
+            res = _rootfs("find", {
+                "path": str(workdir),
+                "glob": pattern,
+                "type": "file",
+                "max_depth": 12,
+                "hidden": False,
+                "max_results": 1,
+            }, timeout=30)
+        except Exception:
+            return False
+        if res.get("ok") and int(res.get("count", 0)) > 0:
+            return True
+    return False
+
+
 @server.tool(
     title="Run tests",
-    description="Run project tests (pytest or Python unittest) inside any directory.",
+    description=(
+        "Run project tests. Auto-detects pytest/unittest, npm/pnpm/yarn/bun, go, cargo, maven/gradle, "
+        "ruby, php, dotnet, cmake/make and similar project layouts, or accepts a custom test_command. "
+        "Returns parsed pass/fail counts and failure lines. Set background=true for long test suites."
+    ),
     annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=False),
 )
-def run_tests(path: str = ".", test_command: str | None = None, timeout: int = 60) -> dict[str, Any]:
+def run_tests(
+    path: str = ".",
+    test_command: str | None = None,
+    timeout: int = 60,
+    extra_args: str | None = None,
+    background: bool = False,
+) -> dict[str, Any]:
     t0 = time.monotonic()
-    args = {"path": path, "test_command": test_command, "timeout": timeout}
+    args = {
+        "path": path,
+        "test_command": test_command,
+        "timeout": timeout,
+        "extra_args": extra_args,
+        "background": background,
+    }
     try:
         security.check_emergency_stop()
         workdir = security.resolve_path(path, CFG["default_roots"], must_exist=True)
-        accessible = os.access(workdir, os.X_OK)
         if not _is_dir_any(workdir):
             return _error("run_tests", args, "Path is not a directory", t0=t0)
-        run_cwd = workdir
+        accessible = os.access(workdir, os.X_OK)
+        detected_info: dict[str, Any] | None = None
+        if extra_args is not None and not isinstance(extra_args, str):
+            return _error("run_tests", args, "extra_args must be a string", t0=t0)
         if test_command:
-            decision = security.evaluate_command(test_command, workdir, CFG)
+            cmd = test_command
+        else:
+            detected_info = _detect_project_any(workdir)
+            cmd = str(detected_info.get("suggested_commands", {}).get("test") or "")
+            if not cmd:
+                if _has_python_tests_any(workdir):
+                    cmd = "pytest -q" if security.shutil_which("pytest") else "python3 -m unittest discover"
+                else:
+                    return _error(
+                        "run_tests", args,
+                        "No supported test runner detected; supply test_command or use detect_project to inspect the directory",
+                        t0=t0,
+                    )
+        extra = extra_args.strip() if isinstance(extra_args, str) else ""
+        if extra:
+            cmd = f"{cmd} {extra}"
+        run_cwd = workdir
+        if not accessible:
+            argv = ["sudo", "-n", "/bin/bash", "-lc", f"cd {shlex.quote(str(workdir))} && {cmd}"]
+            run_cwd = Path("/")
+        else:
+            decision = security.evaluate_command(cmd, workdir, CFG)
             if decision["decision"] == "deny":
                 return _error("run_tests", args, "Blocked: " + decision["reason"], "denied", t0)
             argv = decision["argv"]
-            if not accessible:
-                argv = ["sudo", "-n", "/bin/bash", "-lc", f"cd {shlex.quote(str(workdir))} && {test_command}"]
-                run_cwd = Path("/")
-        else:
-            if not accessible:
-                q = shlex.quote(str(workdir))
-                probe = subprocess.run(
-                    ["sudo", "-n", "/bin/bash", "-lc",
-                     f"cd {q} && find . \\( -name 'test_*.py' -o -name '*_test.py' \\) -print -quit"],
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                    env=security.clean_env(), cwd="/", check=False,
-                )
-                has_tests = bool(probe.stdout.strip())
-                cfg_probe = subprocess.run(
-                    ["sudo", "-n", "/bin/bash", "-lc",
-                     f"cd {q} && ( [ -f pytest.ini ] || [ -f pyproject.toml ] || [ -f tox.ini ] || [ -f setup.cfg ] )"],
-                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    env=security.clean_env(), cwd="/", check=False,
-                )
-                has_pytest_cfg = cfg_probe.returncode == 0
-            else:
-                has_pytest_cfg = any((workdir / f).exists() for f in ("pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg"))
-                has_tests = any(workdir.rglob("test_*.py")) or any(workdir.rglob("*_test.py"))
-            pytest_bin = security.shutil_which("pytest")
-            if not accessible:
-                if pytest_bin and (has_pytest_cfg or has_tests):
-                    argv = ["sudo", "-n", "/bin/bash", "-lc", f"cd {q} && pytest -q"]
-                elif has_tests:
-                    argv = ["sudo", "-n", "/bin/bash", "-lc", f"cd {q} && python3 -m unittest discover -s {q}"]
-                else:
-                    return _error("run_tests", args, "No Python tests detected; supply test_command if another runner is used", t0=t0)
-                run_cwd = Path("/")
-            elif pytest_bin and (has_pytest_cfg or has_tests):
-                argv = [pytest_bin, "-q"]
-            elif has_tests:
-                argv = ["python3", "-m", "unittest", "discover", "-s", str(workdir)]
-            else:
-                return _error("run_tests", args, "No Python tests detected; supply test_command if another runner is used", t0=t0)
-            if accessible:
-                decision = security.evaluate_command(" ".join(argv), workdir, CFG)
-                if decision["decision"] != "allow":
-                    return _error("run_tests", args, "Auto-detected test command blocked: " + decision["reason"], "denied", t0)
         t = max(1, min(int(timeout), int(CFG["limits"]["max_command_timeout_seconds"])))
+        if background:
+            rec = tasks.start_task("run_tests", argv, run_cwd, t, CFG, summary=security.redact(cmd[:200]))
+            result = {
+                "ok": True,
+                "task_id": rec["id"],
+                "status": rec["status"],
+                "created": rec["created"],
+                "timeout": t,
+                "background": True,
+                "command": security.redact(cmd),
+                "cwd": str(workdir),
+                "poll_with": "task_status",
+                "wait_with": "wait_for_task",
+            }
+            return _ok("run_tests", args, result, t0)
         res = _run_subprocess(argv, run_cwd, t, int(CFG["limits"]["max_output_bytes"]))
+        combined = res.get("stdout", "") + "\n" + res.get("stderr", "")
+        test_summary = projects.parse_test_summary(combined, int(res["exit_code"]), bool(res["timed_out"]))
         out = {
             "ok": res["exit_code"] == 0 and not res["timed_out"],
-            "command": security.redact(" ".join(argv)),
+            "command": security.redact(cmd),
             "cwd": str(workdir),
+            "detected_project_types": list(detected_info.get("project_types", [])) if detected_info else [],
             **res,
+            "test_summary": test_summary,
         }
         security.audit("run_tests", args, "allow", "ok", f"exit={res['exit_code']}", int((time.monotonic() - t0) * 1000))
         return out
@@ -1269,6 +1794,141 @@ def list_tasks(status: str | None = None, limit: int = 50) -> dict[str, Any]:
         return _ok("list_tasks", args, result, t0)
     except Exception as exc:
         return _error("list_tasks", args, f"{type(exc).__name__}: {exc}", t0=t0)
+
+
+@server.tool(
+    title="Start terminal",
+    description=(
+        "Start a persistent interactive PTY terminal session. Without command it opens a login bash "
+        "shell; with command it runs the command inside a shell attached to the PTY. "
+        "Use terminal_read/terminal_write for interaction and terminal_kill to stop it."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=True, destructiveHint=True),
+)
+def terminal_start(command: str | None = None, cwd: str = ".") -> dict[str, Any]:
+    t0 = time.monotonic()
+    args = {"command": command, "cwd": cwd}
+    try:
+        security.check_emergency_stop()
+        if command is not None and (not isinstance(command, str) or not command.strip()):
+            return _error("terminal_start", args, "command must be a non-empty string when provided", t0=t0)
+        workdir = security.resolve_path(cwd, CFG["default_roots"], must_exist=True)
+        if not _is_dir_any(workdir):
+            return _error("terminal_start", args, "cwd is not a directory", t0=t0)
+        accessible = os.access(workdir, os.X_OK)
+        env = security.clean_env()
+        env["TERM"] = "xterm-256color"
+        env.setdefault("COLORTERM", "truecolor")
+        env.setdefault("PAGER", "cat")
+        if accessible:
+            argv = ["/bin/bash", "-lc", command] if command else ["/bin/bash", "-l"]
+            run_cwd = workdir
+            label = command or "bash -l"
+        else:
+            q = shlex.quote(str(workdir))
+            if command:
+                argv = ["sudo", "-n", "/bin/bash", "-lc", f"cd {q} && {command}"]
+                label = "sudo bash: " + command
+            else:
+                argv = ["sudo", "-n", "/bin/bash", "-lc", f"cd {q} && exec /bin/bash -l"]
+                label = "sudo bash -l"
+            run_cwd = Path("/")
+        max_sessions = max(1, int(CFG["limits"].get("max_terminals", 8)))
+        max_buffer = int(CFG["limits"].get("max_terminal_output_bytes", CFG["limits"].get("max_task_output_bytes", 4194304)))
+        status = terminals.start_session(
+            argv,
+            run_cwd,
+            env,
+            command_label=label,
+            max_buffer_chars=max_buffer,
+            max_sessions=max_sessions,
+        )
+        result = {"ok": True, **status}
+        return _ok("terminal_start", args, result, t0)
+    except Exception as exc:
+        return _error("terminal_start", args, f"{type(exc).__name__}: {exc}", t0=t0)
+
+
+@server.tool(
+    title="Read terminal",
+    description=(
+        "Read output from a terminal session. Omit cursor to continue from the unread position, "
+        "or pass the returned cursor to page. Waits up to timeout_seconds (max 30) for new output. "
+        "Returns output, cursor, has_more, total_output_chars, dropped_chars, exited and exit_code."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
+)
+def terminal_read(
+    session_id: str,
+    cursor: int | None = None,
+    timeout_seconds: float = 1.0,
+    max_bytes: int = 65536,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    args = {"session_id": session_id, "cursor": cursor, "timeout_seconds": timeout_seconds, "max_bytes": max_bytes}
+    try:
+        security.check_emergency_stop()
+        wait = max(0.0, min(float(timeout_seconds), 30.0))
+        max_chars = max(1, min(int(max_bytes), 262144))
+        res = terminals.read_session(session_id, cursor=cursor, timeout_seconds=wait, max_bytes=max_chars)
+        result = {"ok": True, "session_id": session_id, **res}
+        return _ok("terminal_read", args, result, t0)
+    except Exception as exc:
+        return _error("terminal_read", args, f"{type(exc).__name__}: {exc}", t0=t0)
+
+
+@server.tool(
+    title="Write terminal",
+    description=(
+        "Send input to a terminal session. By default enter=true appends a newline if missing; "
+        "set enter=false to send raw characters (arrow keys, control characters, partial prompts)."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=True),
+)
+def terminal_write(session_id: str, input: str, enter: bool = True) -> dict[str, Any]:
+    t0 = time.monotonic()
+    args = {"session_id": session_id, "input_chars": len(input) if isinstance(input, str) else -1, "enter": enter}
+    try:
+        security.check_emergency_stop()
+        res = terminals.write_session(session_id, input, enter=bool(enter))
+        result = {"ok": True, **res}
+        return _ok("terminal_write", args, result, t0)
+    except Exception as exc:
+        return _error("terminal_write", args, f"{type(exc).__name__}: {exc}", t0=t0)
+
+
+@server.tool(
+    title="Kill terminal",
+    description="Terminate a terminal session and its process group (SIGTERM, then SIGKILL after a short grace period).",
+    annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=True),
+)
+def terminal_kill(session_id: str) -> dict[str, Any]:
+    t0 = time.monotonic()
+    args = {"session_id": session_id}
+    try:
+        security.check_emergency_stop()
+        res = terminals.kill_session(session_id)
+        result = {"ok": True, **res}
+        return _ok("terminal_kill", args, result, t0)
+    except Exception as exc:
+        return _error("terminal_kill", args, f"{type(exc).__name__}: {exc}", t0=t0)
+
+
+@server.tool(
+    title="List terminals",
+    description="List active and exited interactive terminal sessions with pid, cwd, exit status and buffered output sizes.",
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
+)
+def terminal_list() -> dict[str, Any]:
+    t0 = time.monotonic()
+    args: dict[str, Any] = {}
+    try:
+        security.check_emergency_stop()
+        sessions = terminals.list_sessions()
+        result = {"ok": True, "sessions": sessions, "count": len(sessions)}
+        return _ok("terminal_list", args, result, t0)
+    except Exception as exc:
+        return _error("terminal_list", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
 def main() -> None:
