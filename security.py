@@ -107,7 +107,7 @@ def contains_secret(text: str) -> bool:
     return False
 
 
-def resolve_approved_path(
+def resolve_path(
     user_path: str,
     roots: list[Path],
     base: Path | None = None,

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Minimal, localhost-only FastMCP server for local software development.
 
-Bound strictly to 127.0.0.1. All filesystem and command access is confined to
-explicitly approved workspace directories and governed by security.py.
+Bound strictly to 127.0.0.1. Provides unrestricted filesystem and shell access
+on the local machine, with passwordless sudo for root-only operations.
 """
 
 from __future__ import annotations
@@ -137,7 +137,7 @@ def _run_subprocess(argv: list[str], cwd: Path, timeout: int, max_bytes: int) ->
 
 @server.tool(
     title="System information",
-    description="Report OS, CPU, RAM, disk and uptime of the local host, plus approved workspace roots.",
+    description="Report OS, CPU, RAM, disk and uptime of the local host, plus configured default roots.",
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
 )
 def system_info() -> dict[str, Any]:
@@ -201,7 +201,7 @@ def list_files(path: str = ".", max_entries: int = 200) -> dict[str, Any]:
     try:
         security.check_emergency_stop()
         max_entries = max(1, min(int(max_entries), int(CFG["limits"]["max_entries"])))
-        target = security.resolve_approved_path(path, CFG["default_roots"], must_exist=True)
+        target = security.resolve_path(path, CFG["default_roots"], must_exist=True)
         entries = []
         truncated = False
         try:
@@ -252,7 +252,7 @@ def read_file(path: str, start_line: int = 1, max_lines: int = 400) -> dict[str,
     args = {"path": path, "start_line": start_line, "max_lines": max_lines}
     try:
         security.check_emergency_stop()
-        target = security.resolve_approved_path(path, CFG["default_roots"], must_exist=True)
+        target = security.resolve_path(path, CFG["default_roots"], must_exist=True)
         max_bytes = int(CFG["limits"]["max_read_bytes"])
         raw: bytes | None = None
         size = 0
@@ -309,7 +309,7 @@ def write_file(path: str, content: str, append: bool = False) -> dict[str, Any]:
         data = content.encode("utf-8")
         if len(data) > int(CFG["limits"]["max_write_bytes"]):
             return _error("write_file", args, f"Content exceeds {CFG['limits']['max_write_bytes']} byte limit", t0=t0)
-        target = security.resolve_approved_path(path, CFG["default_roots"])
+        target = security.resolve_path(path, CFG["default_roots"])
         root = security.root_for(target, CFG["default_roots"])
         if target == root:
             return _error("write_file", args, "Cannot overwrite a root directory", t0=t0)
@@ -319,7 +319,7 @@ def write_file(path: str, content: str, append: bool = False) -> dict[str, Any]:
                 return _error("write_file", args, "Target is a directory", t0=t0)
             existed = target.exists()
             target.parent.mkdir(parents=True, exist_ok=True)
-            target = security.resolve_approved_path(path, CFG["default_roots"])
+            target = security.resolve_path(path, CFG["default_roots"])
             if append and existed:
                 with open(target, "ab") as f:
                     f.write(data)
@@ -385,7 +385,7 @@ def search_files(
         if not isinstance(query, str) or not 1 <= len(query) <= 256:
             return _error("search_files", args, "query must be 1-256 characters", t0=t0)
         limit = max(1, min(int(max_results), int(CFG["limits"]["max_search_results"])))
-        start = security.resolve_approved_path(path, CFG["default_roots"], must_exist=True)
+        start = security.resolve_path(path, CFG["default_roots"], must_exist=True)
         try:
             re.compile(query if regex else re.escape(query), 0 if case_sensitive else re.IGNORECASE)
         except re.error as exc:
@@ -423,7 +423,7 @@ def run_command(command: str, cwd: str = ".", timeout: int = 30) -> dict[str, An
     args = {"command": command, "cwd": cwd, "timeout": timeout}
     try:
         security.check_emergency_stop()
-        workdir = security.resolve_approved_path(cwd, CFG["default_roots"], must_exist=True)
+        workdir = security.resolve_path(cwd, CFG["default_roots"], must_exist=True)
         if not _is_dir_any(workdir):
             return _error("run_command", args, "cwd is not a directory", t0=t0)
         decision = security.evaluate_command(command, workdir, CFG)
@@ -455,7 +455,7 @@ def git_status(path: str = ".") -> dict[str, Any]:
     args = {"path": path}
     try:
         security.check_emergency_stop()
-        target = security.resolve_approved_path(path, CFG["default_roots"], must_exist=True)
+        target = security.resolve_path(path, CFG["default_roots"], must_exist=True)
         if not _is_dir_any(target):
             return _error("git_status", args, "Path is not a directory", t0=t0)
         git = security.shutil_which("git")
@@ -502,7 +502,7 @@ def run_tests(path: str = ".", test_command: str | None = None, timeout: int = 6
     args = {"path": path, "test_command": test_command, "timeout": timeout}
     try:
         security.check_emergency_stop()
-        workdir = security.resolve_approved_path(path, CFG["default_roots"], must_exist=True)
+        workdir = security.resolve_path(path, CFG["default_roots"], must_exist=True)
         accessible = os.access(workdir, os.X_OK)
         if not _is_dir_any(workdir):
             return _error("run_tests", args, "Path is not a directory", t0=t0)
@@ -580,7 +580,7 @@ def opencode_task(prompt: str, path: str = ".", timeout: int = 120) -> dict[str,
         security.check_emergency_stop()
         if not isinstance(prompt, str) or not 1 <= len(prompt) <= 4000:
             return _error("opencode_task", args, "prompt must be 1-4000 characters", t0=t0)
-        workdir = security.resolve_approved_path(path, CFG["default_roots"], must_exist=True)
+        workdir = security.resolve_path(path, CFG["default_roots"], must_exist=True)
         accessible = os.access(workdir, os.X_OK)
         if not _is_dir_any(workdir):
             return _error("opencode_task", args, "path is not a directory", t0=t0)
