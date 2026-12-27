@@ -1,7 +1,7 @@
 # Simple MCP
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
+[![Python: 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://www.python.org/)
 
 **One-command local MCP server that gives your AI developer full control of your Linux computer — files, shell, root, package managers, Git, tests, and OpenCode delegation.**
 
@@ -93,20 +93,20 @@ journalctl --user -u local-mcp.service -f
 | `file_info` | Type, size, mode, owner, mtime, and optional SHA-256 for any path |
 | `find_files` | Recursively find files, directories, or symlinks by glob with depth, exclude, and hidden filters |
 | `search_files` | Content search with glob/exclude filters (comma-separated), hidden files, context lines, `files_only`, per-file caps, and timeout; uses ripgrep when available with Python fallback (skips build/cache dirs) |
-| `run_command` | Run **any** shell command via `bash -lc`; bounded streaming output, artifact offload, and `background=true` task mode |
+| `run_command` | Run **any** shell command via `bash -lc`; bounded streaming output, artifact offload, and `background=true` task mode with optional `idempotency_key` |
 | `git_status` | Branch, working-tree changes, last commit — works on root-only repositories too |
 | `git_summary` | One-call git overview: branch, changes, last commit, diffstat |
 | `git_diff` | Unified diff for unstaged/staged changes, optional file filter and line limit |
 | `git_log` | Recent commits with hash, author, date, and subject |
 | `detect_project` | Detect languages, package managers, frameworks, config files, entrypoints, and suggested test/build/lint/format/dev commands |
-| `run_tests` | Auto-detect pytest/unittest, npm/pnpm/yarn/bun, go, cargo, maven/gradle, ruby, php, dotnet, cmake/make; supports `test_command`, `extra_args`, `background`, and parsed `test_summary` |
+| `run_tests` | Auto-detect pytest/unittest, npm/pnpm/yarn/bun, go, cargo, maven/gradle, ruby, php, dotnet, cmake/make; supports `test_command`, `extra_args`, `background`, `idempotency_key`, and parsed `test_summary` |
 | `terminal_start` | Start a persistent interactive PTY shell or command session (root-only cwd supported) |
 | `terminal_read` | Read incremental output by cursor with wait timeout, bounded bytes, `has_more`, dropped chars, and exit status |
 | `terminal_write` | Send input to a terminal session (`enter=false` for raw characters such as partial prompts or control keys) |
 | `terminal_kill` | Terminate a terminal session and its process group (SIGTERM then SIGKILL) |
 | `terminal_list` | List active and exited terminal sessions with pid, cwd, status, and buffer sizes |
-| `opencode_task` | Delegate an asynchronous development task to the local [OpenCode](https://opencode.ai/) CLI |
-| `task_status` | Poll progress and bounded output tail for any background task |
+| `opencode_task` | Delegate an asynchronous development task to the local [OpenCode](https://opencode.ai/) CLI (optional `idempotency_key`) |
+| `task_status` | Poll progress, heartbeat/last output timestamps, truncation, and bounded rolling output tail for any background task |
 | `wait_for_task` | Wait up to 60 seconds for a background task to finish |
 | `cancel_task` | Terminate a running background task (SIGTERM then SIGKILL) |
 | `list_tasks` | List recent tasks, optionally filtered by status |
@@ -115,7 +115,7 @@ Example calls once connected:
 
 ```json
 {"tool": "run_command", "arguments": {"command": "sudo -n apt-get update && sudo -n apt-get install -y jq", "timeout": 300}}
-{"tool": "run_command", "arguments": {"command": "npm run dev", "cwd": "~/Workspace/app", "background": true, "timeout": 3600}}
+{"tool": "run_command", "arguments": {"command": "npm run dev", "cwd": "~/Workspace/app", "background": true, "timeout": 3600, "idempotency_key": "dev-server-app"}}
 {"tool": "read_file", "arguments": {"path": "/etc/hosts"}}
 {"tool": "write_file", "arguments": {"path": "/etc/myapp/config.toml", "content": "..."}}
 {"tool": "edit_file", "arguments": {"path": "~/Workspace/app/src/main.py", "old_text": "DEBUG = True", "new_text": "DEBUG = False", "dry_run": true}}
@@ -139,21 +139,35 @@ http://127.0.0.1:8765/mcp
 ```
 
 The server is stateless, JSON-response mode, bound only to `127.0.0.1`. Any MCP-compatible HTTP client
-can connect directly. For example, with the Python MCP SDK:
+can connect directly. The SDK is `mcp==2.4.1`, which supports protocol `2026-07-28` stateless
+`server/discover` and modern single-exchange requests as well as legacy `initialize` clients.
+`initialize`/`server/discover` report the application version (`1.2.0`) rather than the SDK version.
+For example, with the Python MCP SDK:
 
 ```python
 import asyncio
 from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import streamable_http_client
 
 async def main():
-    async with streamablehttp_client("http://127.0.0.1:8765/mcp") as (read, write, _):
+    async with streamable_http_client("http://127.0.0.1:8765/mcp") as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
             tools = await session.list_tools()
             print([t.name for t in tools.tools])
 
 asyncio.run(main())
+```
+
+Quick `2026-07-28` discovery check with curl:
+
+```bash
+curl -fsS -X POST http://127.0.0.1:8765/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'MCP-Method: server/discover' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"curl","version":"1"},"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}'
 ```
 
 ### ChatGPT / OpenAI Secure MCP Tunnel (optional)
@@ -176,6 +190,35 @@ mcpctl status
 
 Tunnel credentials are stored locally at `~/.config/local-mcp/tunnel.env` (mode `600`) and never
 leave the machine except as required by `tunnel-client`.
+
+---
+
+## Background tasks
+
+`run_command(background=true)`, `run_tests(background=true)`, and `opencode_task` run through
+`tasks.py`:
+
+- **Durable identity.** Each task records PID, process-group ID, boot ID
+  (`/proc/sys/kernel/random/boot_id`), process start ticks (`/proc/<pid>/stat`), and (when a user
+  systemd session is available) a dedicated transient scope `local-mcp-<task_id>.scope`.
+- **Restart survival and reconciliation.** The task runner and target execute in their own
+  systemd scope outside `local-mcp.service`, so restarting the MCP service does not kill them. On
+  startup `tasks.json` is reconciled against boot ID + process start time; live tasks are adopted and
+  watched to completion, and finished/absent tasks are finalized from sidecar exit/state files or
+  marked `interrupted`.
+- **Idempotency.** Pass an optional `idempotency_key` (max 200 chars) to `run_command(background=true)`,
+  `run_tests(background=true)`, or `opencode_task`. Repeating the same key returns the existing task
+  with `replayed: true` instead of starting another one.
+- **Heartbeat and rolling output.** The runner updates sidecar files with `heartbeat_at` and
+  `last_output_at`; `task_status`/`wait_for_task` return these plus the last `tail_lines` of output
+  from a bounded rolling tail (not first-N truncation), so recent output stays available.
+- **Lock-safe, throttled persistence.** In-memory state is protected by an `RLock`; `tasks.json` is
+  written atomically and heartbeat-only progress is persisted at a bounded cadence instead of on every
+  read/write poll.
+- **Whole-cgroup termination.** Timeout and `cancel_task` signal the entire task scope cgroup
+  (`systemctl --user kill --kill-whom=all`), catching children that escaped the process group via
+  `setsid`/double-fork. When systemd scopes are unavailable, the fallback walks `/proc` descendants
+  and kills the process group.
 
 ---
 
@@ -215,7 +258,9 @@ leave the machine except as required by `tunnel-client`.
   tasks. They are resource limits, not access controls.
   - `max_output_bytes`: inline preview cap per stream (default 256 KiB).
   - `max_capture_bytes`: maximum bytes captured per stream before discard (default 32 MiB).
-  - `max_task_output_bytes`: maximum log size retained per background task (default 4 MiB).
+  - `max_task_output_bytes`: maximum rolling tail retained per background task log (default 4 MiB).
+    Output older than the tail is compacted away while `output_bytes_total`,
+    `output_bytes_retained`, `output_truncated`, and `output_dropped_bytes` remain accurate.
   - `max_terminals`: maximum number of interactive PTY terminal sessions (default 8).
   - `max_terminal_output_bytes`: per-terminal output ring buffer size in characters (default 4 MiB).
     Older output is dropped and reported via `dropped_chars` in `terminal_read`.
@@ -293,7 +338,7 @@ journalctl --user -u local-mcp.service -f
            │
            ▼
 ┌──────────────────────────────────────────────────────────────┐
-│ local-mcp.service (systemd --user, FastMCP server)           │
+│ local-mcp.service (systemd --user, MCPServer, mcp 2.4.1)     │
 │  server.py                                                   │
 │   ├── security.py   paths / config / env / audit helpers     │
 │   ├── tasks.py      async task registry                      │
@@ -306,12 +351,14 @@ journalctl --user -u local-mcp.service -f
 
 Components:
 
-- `server.py` — FastMCP streamable-HTTP server and tool definitions.
+- `server.py` — `mcp==2.4.1` `MCPServer` streamable-HTTP server and tool definitions (supports
+  `2026-07-28` `server/discover` plus legacy `initialize`).
 - `security.py` — path resolution, config loading, environment, audit logging, output truncation;
   intentionally contains no allowlist/denylist/approval/secret-redaction restrictions.
 - `rootfs.py` — privileged filesystem helper for root-only list/read/write/search/find/info; runs as a
   persistent Unix-socket daemon via `sudo -n` with a one-shot CLI fallback.
-- `tasks.py` — async task registry for `opencode_task`, `run_command`, and `run_tests` background jobs.
+- `tasks.py` — durable task registry for `opencode_task`, `run_command`, and `run_tests` background
+  jobs (transient systemd scopes, reconciliation, heartbeat, rolling tail, idempotency).
 - `terminals.py` — interactive PTY session manager with cursor-based reads and bounded output buffers.
 - `projects.py` — project type/command detection and parsing of test runner output into `test_summary`.
 - `mcpctl` — local operator CLI.
@@ -349,7 +396,7 @@ services with `mcpctl shutdown` when not needed.
 ## Requirements
 
 - Linux with a systemd user session (for the installer-created services)
-- Python 3.10+ with `venv` (installer offers to install `python3-venv` on apt systems)
+- Python 3.11+ with `venv` (required by `mcp==2.4.1`; installer offers to install `python3-venv` on apt systems)
 - `git` or `curl` + `tar` to download the source
 - Optional: `~/.opencode/bin/opencode` for `opencode_task`
 - Optional: `ripgrep` (`rg`) for faster `search_files` (a Python scanner is used otherwise)
@@ -367,10 +414,15 @@ Manual start without systemd:
 ## Development & testing
 
 ```bash
-python3 -m py_compile server.py security.py tasks.py rootfs.py terminals.py projects.py mcpctl test_tools.py
+python3 -m py_compile server.py security.py tasks.py rootfs.py terminals.py projects.py mcpctl test_tools.py check-tunnel-env
+~/.local/share/local-mcp/venv/bin/python -m pip install --require-hashes -r requirements.txt
+~/.local/share/local-mcp/venv/bin/python -m unittest discover -s tests -v
 ~/.local/share/local-mcp/venv/bin/python ~/.local/share/local-mcp/test_tools.py
 ```
 
+The automated `tests/` suite covers `2026-07-28` discovery, modern and legacy MCP tool calls, all 28
+tools, task idempotency, rolling-tail output, restart adoption, and whole-cgroup killing of escaped
+children. It uses isolated temporary `HOME` directories and does not touch your live config/state.
 `test_tools.py` exercises all MCP tools against the running server and the demo project at
 `~/Workspace/demo-project` (override with `SIMPLE_MCP_TEST_PROJECT` / `SIMPLE_MCP_URL`).
 
@@ -413,6 +465,7 @@ Or from a checkout:
 | Root helper errors or slow root reads | Check `~/.local/state/local-mcp/rootfs-daemon.log`; the server restarts stale helpers automatically |
 | `opencode_task` not found | Install OpenCode at `~/.opencode/bin/opencode` or adjust `OPENCODE_BIN` in `security.py` |
 | Tunnel not connecting | Check `~/.local/bin/tunnel-client`, run `mcpctl configure-tunnel`, then `systemctl --user restart local-mcp-tunnel.service` |
+| Tunnel warnings about `server/discover` HTTP 400 | Upgrade to this version (`mcp==2.4.1` supports protocol `2026-07-28`) and re-run the installer so the tunnel unit and `requirements.txt` are updated |
 | Service stops in a headless/SSH session | Enable lingering: `loginctl enable-linger "$USER"` |
 
 ---

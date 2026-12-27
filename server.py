@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal, localhost-only FastMCP server for local software development.
+"""Minimal, localhost-only MCP server for local software development.
 
 Bound strictly to 127.0.0.1. Provides unrestricted filesystem and shell access
 on the local machine, with passwordless sudo for root-only operations.
@@ -35,7 +35,7 @@ import projects
 import security
 import tasks
 import terminals
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 VERSION = "1.2.0"
@@ -48,7 +48,7 @@ security.ensure_state_dirs()
 CFG = security.load_config()
 tasks.init_registry()
 
-server = FastMCP(
+server = MCPServer(
     "local-dev-mcp",
     instructions=(
         "Local development MCP server with full access to this computer. The service user "
@@ -60,10 +60,7 @@ server = FastMCP(
         "project conventions and run_tests can execute detected or custom test commands. "
         "opencode_task can delegate development tasks asynchronously."
     ),
-    host=CFG["host"],
-    port=int(CFG["port"]),
-    stateless_http=True,
-    json_response=True,
+    version=VERSION,
 )
 
 
@@ -1318,11 +1315,21 @@ def detect_project(path: str = ".") -> dict[str, Any]:
     ),
     annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=True, destructiveHint=True),
 )
-def run_command(command: str, cwd: str = ".", timeout: int = 30, background: bool = False) -> dict[str, Any]:
+def run_command(
+    command: str,
+    cwd: str = ".",
+    timeout: int = 30,
+    background: bool = False,
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
     t0 = time.monotonic()
-    args = {"command": command, "cwd": cwd, "timeout": timeout, "background": background}
+    args: dict[str, Any] = {"command": command, "cwd": cwd, "timeout": timeout, "background": background}
+    if idempotency_key is not None:
+        args["idempotency_key"] = idempotency_key
     try:
         security.check_emergency_stop()
+        if idempotency_key is not None and not background:
+            return _error("run_command", args, "idempotency_key requires background=true", t0=t0)
         workdir = security.resolve_path(cwd, CFG["default_roots"], must_exist=True)
         if not _is_dir_any(workdir):
             return _error("run_command", args, "cwd is not a directory", t0=t0)
@@ -1338,14 +1345,23 @@ def run_command(command: str, cwd: str = ".", timeout: int = 30, background: boo
         max_t = int(CFG["limits"]["max_command_timeout_seconds"])
         t = max(1, min(int(timeout), max_t))
         if background:
-            rec = tasks.start_task("run_command", argv, run_cwd, t, CFG, summary=security.redact(command[:200]))
+            rec = tasks.start_task(
+                "run_command",
+                argv,
+                run_cwd,
+                t,
+                CFG,
+                summary=security.redact(command[:200]),
+                idempotency_key=idempotency_key,
+            )
             result = {
                 "ok": True,
                 "task_id": rec["id"],
                 "status": rec["status"],
                 "created": rec["created"],
-                "timeout": t,
+                "timeout": rec.get("timeout", t),
                 "background": True,
+                "replayed": bool(rec.get("replayed", False)),
                 "poll_with": "task_status",
                 "wait_with": "wait_for_task",
             }
@@ -1595,17 +1611,22 @@ def run_tests(
     timeout: int = 60,
     extra_args: str | None = None,
     background: bool = False,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     t0 = time.monotonic()
-    args = {
+    args: dict[str, Any] = {
         "path": path,
         "test_command": test_command,
         "timeout": timeout,
         "extra_args": extra_args,
         "background": background,
     }
+    if idempotency_key is not None:
+        args["idempotency_key"] = idempotency_key
     try:
         security.check_emergency_stop()
+        if idempotency_key is not None and not background:
+            return _error("run_tests", args, "idempotency_key requires background=true", t0=t0)
         workdir = security.resolve_path(path, CFG["default_roots"], must_exist=True)
         if not _is_dir_any(workdir):
             return _error("run_tests", args, "Path is not a directory", t0=t0)
@@ -1641,14 +1662,23 @@ def run_tests(
             argv = decision["argv"]
         t = max(1, min(int(timeout), int(CFG["limits"]["max_command_timeout_seconds"])))
         if background:
-            rec = tasks.start_task("run_tests", argv, run_cwd, t, CFG, summary=security.redact(cmd[:200]))
+            rec = tasks.start_task(
+                "run_tests",
+                argv,
+                run_cwd,
+                t,
+                CFG,
+                summary=security.redact(cmd[:200]),
+                idempotency_key=idempotency_key,
+            )
             result = {
                 "ok": True,
                 "task_id": rec["id"],
                 "status": rec["status"],
                 "created": rec["created"],
-                "timeout": t,
+                "timeout": rec.get("timeout", t),
                 "background": True,
+                "replayed": bool(rec.get("replayed", False)),
                 "command": security.redact(cmd),
                 "cwd": str(workdir),
                 "poll_with": "task_status",
@@ -1677,9 +1707,20 @@ def run_tests(
     description="Delegate a development task to the local OpenCode CLI asynchronously without approval.",
     annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=True, destructiveHint=True),
 )
-def opencode_task(prompt: str, path: str = ".", timeout: int = 120) -> dict[str, Any]:
+def opencode_task(
+    prompt: str,
+    path: str = ".",
+    timeout: int = 120,
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
     t0 = time.monotonic()
-    args = {"path": path, "timeout": timeout, "prompt_chars": len(prompt) if isinstance(prompt, str) else -1}
+    args: dict[str, Any] = {
+        "path": path,
+        "timeout": timeout,
+        "prompt_chars": len(prompt) if isinstance(prompt, str) else -1,
+    }
+    if idempotency_key is not None:
+        args["idempotency_key"] = idempotency_key
     try:
         security.check_emergency_stop()
         if not isinstance(prompt, str) or not 1 <= len(prompt) <= 4000:
@@ -1704,12 +1745,22 @@ def opencode_task(prompt: str, path: str = ".", timeout: int = 120) -> dict[str,
                 "bash", str(workdir), str(security.OPENCODE_BIN), "run", "--standalone", "--format", "default", prompt,
             ]
             task_cwd = Path("/")
-        rec = tasks.start_task("opencode_task", argv, task_cwd, t, CFG, summary=security.redact(prompt[:200]))
+        rec = tasks.start_task(
+            "opencode_task",
+            argv,
+            task_cwd,
+            t,
+            CFG,
+            summary=security.redact(prompt[:200]),
+            idempotency_key=idempotency_key,
+        )
         result = {
             "ok": True,
             "task_id": rec["id"],
             "status": rec["status"],
             "created": rec["created"],
+            "timeout": rec.get("timeout", t),
+            "replayed": bool(rec.get("replayed", False)),
             "poll_with": "task_status",
             "wait_with": "wait_for_task",
         }
@@ -1932,8 +1983,20 @@ def terminal_list() -> dict[str, Any]:
 
 
 def main() -> None:
-    security.audit("server", {}, "startup", "ok", f"version={VERSION} host={CFG['host']} port={CFG['port']}")
-    server.run(transport="streamable-http")
+    security.audit(
+        "server",
+        {},
+        "startup",
+        "ok",
+        f"version={VERSION} sdk=mcp2 host={CFG['host']} port={CFG['port']}",
+    )
+    server.run(
+        transport="streamable-http",
+        host=str(CFG["host"]),
+        port=int(CFG["port"]),
+        json_response=True,
+        stateless_http=True,
+    )
 
 
 if __name__ == "__main__":

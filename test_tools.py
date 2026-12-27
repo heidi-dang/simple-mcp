@@ -8,8 +8,9 @@ import json
 import os
 import time
 from pathlib import Path
+
 from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import streamable_http_client
 
 URL = os.environ.get("SIMPLE_MCP_URL", "http://127.0.0.1:8765/mcp")
 PROJ = os.environ.get("SIMPLE_MCP_TEST_PROJECT", str(Path.home() / "Workspace" / "demo-project"))
@@ -28,10 +29,10 @@ async def call(session: ClientSession, name: str, args: dict) -> dict:
 
 
 async def main() -> None:
-    async with streamablehttp_client(URL) as (read, write, _):
+    async with streamable_http_client(URL) as (read, write):
         async with ClientSession(read, write) as session:
             init = await session.initialize()
-            print("INIT:", init.serverInfo.name, init.serverInfo.version)
+            print("INIT:", init.server_info.name, init.server_info.version, init.protocol_version)
             print("INSTRUCTIONS:", (init.instructions or "")[:200])
             tools = await session.list_tools()
             names = [t.name for t in tools.tools]
