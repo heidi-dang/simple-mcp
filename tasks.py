@@ -503,6 +503,18 @@ def _kill_scope(unit: str | None, sig: int) -> None:
         )
     except (OSError, subprocess.SubprocessError):
         pass
+    try:
+        # A scope killed out-of-band can stay active with an empty cgroup; ask
+        # systemd to stop/collect the unit asynchronously so scopes do not leak.
+        subprocess.run(
+            [systemctl, "--user", "stop", "--no-block", unit],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def _proc_ppid(pid: int) -> int | None:
