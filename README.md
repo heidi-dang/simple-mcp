@@ -17,6 +17,24 @@ machine — or expose it remotely through an OpenAI Secure MCP Tunnel.
 
 ---
 
+## Latest update
+
+- **MCP protocol `2026-07-28` support** via `mcp==2.4.1`: `server/discover`, modern single-exchange
+  requests, and legacy `initialize` clients; `initialize`/`server/discover` report app version `1.2.0`.
+- **Durable background tasks**: dedicated systemd user scopes survive service restarts, boot-ID/start-time
+  identity reconciliation adopts live tasks, optional idempotency keys, heartbeats/last-output timestamps,
+  rolling-tail logs, lock-safe throttled persistence, and whole-cgroup timeout/cancel cleanup.
+- **Reliability-hardened installer**: requires Python 3.12+, builds/verifies a fresh virtualenv before
+  atomic swap, replaces source files atomically, validates config, renders units for custom
+  `--install-dir` and configured port, verifies service startup, and falls back from git to archive download.
+- **Cleaner uninstall lifecycle**: stops/collects transient task scopes before removing state and
+  recovers custom install directories via the install marker.
+- **Automated tests and CI**: `tests/` covers protocol discovery, modern/legacy MCP calls, all 28 tools,
+  task idempotency/rolling tail/restart adoption/escaped-child termination; `.github/workflows/ci.yml`
+  runs on Python 3.12.
+
+---
+
 ## Quick start
 
 ### One-line install (recommended)
@@ -33,7 +51,8 @@ cd simple-mcp
 ./install.sh
 ```
 
-The installer is idempotent and safe to re-run for upgrades.
+The installer is idempotent and safe to re-run for upgrades. It requires Python 3.12+ and checks
+that the service accepts connections after restarting it.
 
 ### Installer options
 
@@ -61,6 +80,7 @@ Environment overrides: `SIMPLE_MCP_INSTALL_DIR`, `SIMPLE_MCP_REPO_URL`,
 | Systemd user service | `~/.config/systemd/user/local-mcp.service` |
 | Optional tunnel service | `~/.config/systemd/user/local-mcp-tunnel.service` |
 | Operator CLI | `~/.local/bin/mcpctl` → `~/.local/share/local-mcp/mcpctl` |
+| Install-location marker | `~/.local/state/local-mcp/install-dir` |
 
 After installation the MCP endpoint is available at:
 
@@ -217,8 +237,8 @@ leave the machine except as required by `tunnel-client`.
   read/write poll.
 - **Whole-cgroup termination.** Timeout and `cancel_task` signal the entire task scope cgroup
   (`systemctl --user kill --kill-whom=all`), catching children that escaped the process group via
-  `setsid`/double-fork. When systemd scopes are unavailable, the fallback walks `/proc` descendants
-  and kills the process group.
+  `setsid`/double-fork, and stop/collect the transient scope so units do not leak. When systemd scopes
+  are unavailable, the fallback walks `/proc` descendants and kills the process group.
 
 ---
 
@@ -341,7 +361,7 @@ journalctl --user -u local-mcp.service -f
 │ local-mcp.service (systemd --user, MCPServer, mcp 2.4.1)     │
 │  server.py                                                   │
 │   ├── security.py   paths / config / env / audit helpers     │
-│   ├── tasks.py      async task registry                      │
+│   ├── tasks.py      durable task registry                    │
 │   ├── terminals.py  PTY session manager                      │
 │   ├── projects.py   project detection / test summary parser  │
 │   └── rootfs.py     root helper daemon + one-shot CLI        │
@@ -414,11 +434,14 @@ Manual start without systemd:
 ## Development & testing
 
 ```bash
-python3 -m py_compile server.py security.py tasks.py rootfs.py terminals.py projects.py mcpctl test_tools.py check-tunnel-env
+python3 -m py_compile server.py security.py tasks.py rootfs.py terminals.py projects.py mcpctl test_tools.py check-tunnel-env tests/*.py
 ~/.local/share/local-mcp/venv/bin/python -m pip install --require-hashes -r requirements.txt
 ~/.local/share/local-mcp/venv/bin/python -m unittest discover -s tests -v
 ~/.local/share/local-mcp/venv/bin/python ~/.local/share/local-mcp/test_tools.py
 ```
+
+CI runs the same dependency installation, syntax checks, and test suite on Python 3.12 via
+`.github/workflows/ci.yml`.
 
 The automated `tests/` suite covers `2026-07-28` discovery, modern and legacy MCP tool calls, all 28
 tools, task idempotency, rolling-tail output, restart adoption, and whole-cgroup killing of escaped
@@ -441,8 +464,11 @@ Your existing `~/.config/local-mcp/config.json` and tunnel credentials are kept.
 The installer builds and verifies a fresh virtualenv before atomically swapping it in, copies source
 files with per-file atomic replacement, validates the existing config, renders unit paths/ports for
 the chosen `--install-dir` and configured port, and checks that the service accepts connections
-after restart. Restarting the service can interrupt tasks started by older versions inside the
-service cgroup; tasks started by this version run in their own scopes and survive service restarts.
+after restart. If startup verification fails it exits non-zero with service logs, and a failed
+dependency install leaves the existing virtualenv and source intact. Restarting the service can
+interrupt tasks started by older versions inside the service cgroup; tasks started by this version
+run in their own scopes and survive service restarts. Custom `--install-dir` paths are recorded in
+`~/.local/state/local-mcp/install-dir` so `uninstall.sh` removes the right directory.
 
 ---
 
