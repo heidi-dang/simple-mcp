@@ -169,7 +169,9 @@ data = {
     "limits": {
         "max_read_bytes": 104857600,
         "max_write_bytes": 104857600,
-        "max_output_bytes": 10485760,
+        "max_output_bytes": 262144,
+        "max_capture_bytes": 33554432,
+        "max_task_output_bytes": 4194304,
         "command_timeout_seconds": 300,
         "max_command_timeout_seconds": 86400,
         "max_search_results": 10000,

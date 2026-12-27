@@ -57,7 +57,7 @@ Environment overrides: `SIMPLE_MCP_INSTALL_DIR`, `SIMPLE_MCP_REPO_URL`,
 | Source + virtualenv | `~/.local/share/local-mcp/` |
 | Python dependencies | `~/.local/share/local-mcp/venv/` |
 | Config | `~/.config/local-mcp/config.json` |
-| State, tasks, audit log | `~/.local/state/local-mcp/` |
+| State, tasks, audit log, artifacts | `~/.local/state/local-mcp/` |
 | Systemd user service | `~/.config/systemd/user/local-mcp.service` |
 | Optional tunnel service | `~/.config/systemd/user/local-mcp-tunnel.service` |
 | Operator CLI | `~/.local/bin/mcpctl` → `~/.local/share/local-mcp/mcpctl` |
@@ -85,20 +85,34 @@ journalctl --user -u local-mcp.service -f
 | `system_info` | OS, kernel, CPU, RAM, disk usage, uptime, default roots |
 | `list_files` | List any directory (root fallback for root-only paths) |
 | `read_file` | Read any text file (line range, size, SHA-256) |
-| `write_file` | Create, overwrite, or append any file (root fallback preserves existing owner/mode where possible) |
+| `write_file` | Create, overwrite, or append any file; preserves existing mode/owner (root fallback) |
+| `edit_file` | Atomically replace exact text with diff preview, `dry_run`, and optional `expected_sha256` concurrency check |
+| `delete_path` | Delete a file or directory recursively (root fallback) |
+| `move_path` | Move or rename files/directories with optional overwrite (root fallback) |
+| `make_dir` | Create directories and parents (root fallback) |
+| `file_info` | Type, size, mode, owner, mtime, and optional SHA-256 for any path |
 | `search_files` | Search text across directories as root (skips build/cache dirs) |
-| `run_command` | Run **any** shell command via `bash -lc` with timeout and bounded output |
+| `run_command` | Run **any** shell command via `bash -lc`; bounded streaming output, artifact offload, and `background=true` task mode |
 | `git_status` | Branch, working-tree changes, last commit — works on root-only repositories too |
+| `git_summary` | One-call git overview: branch, changes, last commit, diffstat |
+| `git_diff` | Unified diff for unstaged/staged changes, optional file filter and line limit |
+| `git_log` | Recent commits with hash, author, date, and subject |
 | `run_tests` | Auto-detect pytest/unittest or run a custom test command in any directory |
 | `opencode_task` | Delegate an asynchronous development task to the local [OpenCode](https://opencode.ai/) CLI |
-| `task_status` | Poll progress and tail output for `opencode_task` jobs |
+| `task_status` | Poll progress and bounded output tail for any background task |
+| `wait_for_task` | Wait up to 60 seconds for a background task to finish |
+| `cancel_task` | Terminate a running background task (SIGTERM then SIGKILL) |
+| `list_tasks` | List recent tasks, optionally filtered by status |
 
 Example calls once connected:
 
 ```json
 {"tool": "run_command", "arguments": {"command": "sudo -n apt-get update && sudo -n apt-get install -y jq", "timeout": 300}}
+{"tool": "run_command", "arguments": {"command": "npm run dev", "cwd": "~/Workspace/app", "background": true, "timeout": 3600}}
 {"tool": "read_file", "arguments": {"path": "/etc/hosts"}}
 {"tool": "write_file", "arguments": {"path": "/etc/myapp/config.toml", "content": "..."}}
+{"tool": "edit_file", "arguments": {"path": "~/Workspace/app/src/main.py", "old_text": "DEBUG = True", "new_text": "DEBUG = False", "dry_run": true}}
+{"tool": "git_summary", "arguments": {"path": "~/Workspace/app"}}
 {"tool": "opencode_task", "arguments": {"prompt": "Add pytest coverage for utils.py", "path": "~/Workspace/app"}}
 ```
 
@@ -169,7 +183,9 @@ leave the machine except as required by `tunnel-client`.
   "limits": {
     "max_read_bytes": 104857600,
     "max_write_bytes": 104857600,
-    "max_output_bytes": 10485760,
+    "max_output_bytes": 262144,
+    "max_capture_bytes": 33554432,
+    "max_task_output_bytes": 4194304,
     "command_timeout_seconds": 300,
     "max_command_timeout_seconds": 86400,
     "max_search_results": 10000,
@@ -185,6 +201,13 @@ leave the machine except as required by `tunnel-client`.
 - `host` / `port`: bind address and port for the MCP HTTP server (default loopback `127.0.0.1:8765`).
 - `limits`: operational caps for file size, command output/time, search/list results, and background
   tasks. They are resource limits, not access controls.
+  - `max_output_bytes`: inline preview cap per stream (default 256 KiB).
+  - `max_capture_bytes`: maximum bytes captured per stream before discard (default 32 MiB).
+  - `max_task_output_bytes`: maximum log size retained per background task (default 4 MiB).
+  - When command output exceeds the inline cap, the full captured output is saved under
+    `~/.local/state/local-mcp/artifacts/` and the response includes the artifact path.
+- Audit entries are written asynchronously to `~/.local/state/local-mcp/audit.jsonl` so logging does
+  not add latency to tool calls.
 
 Restart the service after editing config:
 

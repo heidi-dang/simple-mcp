@@ -36,9 +36,11 @@ async def main() -> None:
             names = [t.name for t in tools.tools]
             print("TOOLS:", names)
             expected = {
-                "system_info", "list_files", "read_file", "write_file",
-                "search_files", "run_command", "git_status", "run_tests",
-                "opencode_task", "task_status",
+                "system_info", "list_files", "read_file", "write_file", "edit_file",
+                "delete_path", "move_path", "make_dir", "file_info",
+                "search_files", "run_command", "git_status", "git_summary",
+                "git_diff", "git_log", "run_tests", "opencode_task",
+                "task_status", "wait_for_task", "cancel_task", "list_tasks",
             }
             assert expected <= set(names), f"Missing tools: {expected - set(names)}"
 
@@ -49,15 +51,33 @@ async def main() -> None:
 
             await call(session, "write_file", {"path": f"{PROJ}/scratch_note.txt", "content": "hello from mcp\n"})
             await call(session, "read_file", {"path": f"{PROJ}/scratch_note.txt"})
-            await call(session, "run_command", {"command": "rm -f scratch_note.txt", "cwd": PROJ})
+            await call(session, "edit_file", {"path": f"{PROJ}/scratch_note.txt", "old_text": "hello", "new_text": "goodbye"})
+            await call(session, "file_info", {"path": f"{PROJ}/scratch_note.txt", "include_sha256": True})
+            await call(session, "make_dir", {"path": f"{PROJ}/scratch_dir"})
+            await call(session, "move_path", {"src": f"{PROJ}/scratch_note.txt", "dst": f"{PROJ}/scratch_dir/note.txt"})
+            await call(session, "delete_path", {"path": f"{PROJ}/scratch_dir", "recursive": True})
+            await call(session, "run_command", {"command": "rm -f scratch_note.txt && rm -rf scratch_dir", "cwd": PROJ})
 
             await call(session, "run_command", {"command": "python3 --version && sudo -n true && echo root-ok"})
             await call(session, "run_command", {"command": "git -C . status --short --branch", "cwd": PROJ})
             await call(session, "git_status", {"path": PROJ})
+            await call(session, "git_summary", {"path": PROJ})
+            await call(session, "git_diff", {"path": PROJ, "max_lines": 20})
+            await call(session, "git_log", {"path": PROJ, "count": 3})
             await call(session, "run_tests", {"path": PROJ})
+
+            bg = await call(session, "run_command", {"command": "sleep 1; echo bg-done", "background": True, "timeout": 30})
+            if bg.get("ok"):
+                await call(session, "wait_for_task", {"task_id": bg["task_id"], "timeout_seconds": 10})
+            long_bg = await call(session, "run_command", {"command": "sleep 60", "background": True, "timeout": 120})
+            if long_bg.get("ok"):
+                await call(session, "cancel_task", {"task_id": long_bg["task_id"]})
+            await call(session, "list_tasks", {"limit": 5})
+
             ocr = await call(session, "opencode_task", {"prompt": "Reply with exactly OK", "path": PROJ, "timeout": 90})
             if ocr.get("ok"):
                 print("TASK_ID:", ocr.get("task_id"))
+                await call(session, "wait_for_task", {"task_id": ocr["task_id"], "timeout_seconds": 60})
 
 
 if __name__ == "__main__":

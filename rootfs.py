@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import sys
 import time
@@ -27,6 +28,14 @@ MAX_SCAN_FILES = 50000
 
 def _mtime(ts: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+
+
+def _sha256_path(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def action_list(payload: dict) -> dict:
@@ -106,7 +115,7 @@ def action_write(payload: dict) -> dict:
         with open(target, "ab") as f:
             f.write(data)
         os.chown(target, uid, gid)
-        final = target.read_bytes()
+        digest = _sha256_path(target)
     else:
         tmp = target.parent / (".." + target.name + "." + os.urandom(6).hex() + ".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
@@ -124,14 +133,14 @@ def action_write(payload: dict) -> dict:
             except OSError:
                 pass
             raise
-        final = data
+        digest = hashlib.sha256(data).hexdigest()
 
     return {
         "ok": True,
         "path": str(target.resolve(strict=False)),
         "created": not existed,
         "bytes_written": len(data),
-        "sha256": hashlib.sha256(final).hexdigest(),
+        "sha256": digest,
     }
 
 
@@ -195,11 +204,108 @@ def action_search(payload: dict) -> dict:
     }
 
 
+def action_info(payload: dict) -> dict:
+    path = Path(str(payload["path"]))
+    include_sha = bool(payload.get("include_sha256", False))
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return {"ok": False, "error": f"Path does not exist: {path}"}
+    if stat.S_ISREG(st.st_mode):
+        kind = "file"
+    elif stat.S_ISDIR(st.st_mode):
+        kind = "dir"
+    elif stat.S_ISLNK(st.st_mode):
+        kind = "symlink"
+    else:
+        kind = "other"
+    result = {
+        "ok": True,
+        "path": str(path.resolve(strict=False)),
+        "type": kind,
+        "size_bytes": st.st_size,
+        "mode": f"{stat.S_IMODE(st.st_mode):04o}",
+        "uid": st.st_uid,
+        "gid": st.st_gid,
+        "modified": _mtime(st.st_mtime),
+    }
+    if include_sha and kind == "file":
+        try:
+            result["sha256"] = _sha256_path(path)
+        except OSError as exc:
+            result["sha256_error"] = f"{type(exc).__name__}: {exc}"
+    return result
+
+
+def action_delete(payload: dict) -> dict:
+    path = Path(str(payload["path"]))
+    recursive = bool(payload.get("recursive", False))
+    resolved = path.resolve(strict=False)
+    if resolved == Path("/"):
+        return {"ok": False, "error": "Refusing to delete filesystem root"}
+    if not os.path.lexists(path):
+        return {"ok": False, "error": f"Path does not exist: {path}"}
+    is_dir = os.path.isdir(path) and not os.path.islink(path)
+    if is_dir and not recursive:
+        return {"ok": False, "error": "Path is a directory; set recursive=true to delete it"}
+    if is_dir:
+        shutil.rmtree(path)
+        kind = "dir"
+    else:
+        os.unlink(path)
+        kind = "file"
+    return {"ok": True, "path": str(resolved), "deleted": True, "type": kind}
+
+
+def action_move(payload: dict) -> dict:
+    src = Path(str(payload["src"]))
+    dst = Path(str(payload["dst"]))
+    overwrite = bool(payload.get("overwrite", False))
+    src_resolved = src.resolve(strict=False)
+    dst_resolved = dst.resolve(strict=False)
+    if src_resolved == Path("/") or dst_resolved == Path("/"):
+        return {"ok": False, "error": "Refusing to move filesystem root"}
+    if not os.path.lexists(src):
+        return {"ok": False, "error": f"Source does not exist: {src}"}
+    if src_resolved == dst_resolved:
+        return {"ok": False, "error": "Source and destination are the same"}
+    if os.path.lexists(dst):
+        if not overwrite:
+            return {"ok": False, "error": f"Destination exists: {dst}"}
+        if os.path.isdir(dst) and not os.path.islink(dst):
+            return {"ok": False, "error": "Cannot overwrite a directory"}
+        os.unlink(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(src), str(dst))
+    return {"ok": True, "src": str(src_resolved), "dst": str(dst_resolved), "moved": True}
+
+
+def action_mkdir(payload: dict) -> dict:
+    path = Path(str(payload["path"]))
+    parents = bool(payload.get("parents", True))
+    exist_ok = bool(payload.get("exist_ok", True))
+    existed = path.exists()
+    if existed and not path.is_dir():
+        return {"ok": False, "error": f"Path exists and is not a directory: {path}"}
+    if existed and not exist_ok:
+        return {"ok": False, "error": f"Directory already exists: {path}"}
+    if not existed:
+        if parents:
+            path.mkdir(parents=True, exist_ok=True)
+        else:
+            path.mkdir(exist_ok=exist_ok)
+    return {"ok": True, "path": str(path.resolve(strict=False)), "created": not existed}
+
+
 ACTIONS = {
     "list": action_list,
     "read": action_read,
     "write": action_write,
     "search": action_search,
+    "info": action_info,
+    "delete": action_delete,
+    "move": action_move,
+    "mkdir": action_mkdir,
 }
 
 
