@@ -1,7 +1,7 @@
 # Simple MCP
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python: 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://www.python.org/)
+[![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](https://www.python.org/)
 
 **One-command local MCP server that gives your AI developer full control of your Linux computer — files, shell, root, package managers, Git, tests, and OpenCode delegation.**
 
@@ -396,7 +396,7 @@ services with `mcpctl shutdown` when not needed.
 ## Requirements
 
 - Linux with a systemd user session (for the installer-created services)
-- Python 3.11+ with `venv` (required by `mcp==2.4.1`; installer offers to install `python3-venv` on apt systems)
+- Python 3.12+ with `venv` (required by the pinned `mcp==2.4.1` dependency set; installer offers to install `python3-venv` on apt systems)
 - `git` or `curl` + `tar` to download the source
 - Optional: `~/.opencode/bin/opencode` for `opencode_task`
 - Optional: `ripgrep` (`rg`) for faster `search_files` (a Python scanner is used otherwise)
@@ -438,6 +438,12 @@ curl -fsSL https://raw.githubusercontent.com/heidi-dang/simple-mcp/main/install.
 
 Your existing `~/.config/local-mcp/config.json` and tunnel credentials are kept.
 
+The installer builds and verifies a fresh virtualenv before atomically swapping it in, copies source
+files with per-file atomic replacement, validates the existing config, renders unit paths/ports for
+the chosen `--install-dir` and configured port, and checks that the service accepts connections
+after restart. Restarting the service can interrupt tasks started by older versions inside the
+service cgroup; tasks started by this version run in their own scopes and survive service restarts.
+
 ---
 
 ## Uninstall
@@ -449,7 +455,7 @@ curl -fsSL https://raw.githubusercontent.com/heidi-dang/simple-mcp/main/uninstal
 Or from a checkout:
 
 ```bash
-./uninstall.sh          # removes services, CLI link, and install dir
+./uninstall.sh          # removes services, task scopes, CLI link, and install dir (including custom --install-dir)
 ./uninstall.sh --purge  # also removes config, tunnel credentials, and state/audit logs
 ```
 
