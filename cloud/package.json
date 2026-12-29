@@ -1,0 +1,17 @@
+{
+  "name": "heidiai-rooms",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.19.0" },
+  "scripts": {
+    "test": "node --test test_*.mjs tests/*.test.mjs",
+    "build": "cf build",
+    "deploy": "cf deploy --prebuilt"
+  },
+  "devDependencies": {
+    "cf": "1.4.0",
+    "@cloudflare/vite-plugin": "2.2.3",
+    "vite": "8.4.6"
+  }
+}
