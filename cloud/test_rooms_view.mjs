@@ -87,3 +87,50 @@ test("invalid and oversized pages fail closed", () => {
   ];
   for (const value of invalid) assert.throws(() => renderRoom(value));
 });
+
+test("latest view displays semantic UTC timestamps and a bounded history panel", () => {
+  const html = renderRoom({ ...fixture, latest: true });
+  assert.match(html, /<section id="conversation-panel"[^>]*data-live="true"/);
+  assert.match(html, /<p id="live-status"[^>]*role="status"/);
+  assert.match(html, /href="\/room">Latest messages<\/a>/);
+  assert.match(html, /href="\/room\?after=0">Browse full history<\/a>/);
+  assert.match(html, /<time datetime="2026-12-29T12:00:00Z">29 Dec 2026.*12:00.*UTC<\/time>/);
+  assert.doesNotMatch(html, /After cursor|Page limit/);
+  assert.ok(html.indexOf('id="live-status"') < html.indexOf('id="conversation-panel"'));
+  assert.ok(html.indexOf('id="conversation-panel"') < html.indexOf('class="compose"'));
+  assert.match(html, /<script defer src="\/assets\/room-live\.js"><\/script>/);
+  assert.equal((html.match(/<script\b/g) || []).length, 1);
+  assert.doesNotMatch(html, /<iframe|<img|<link|https?:\/\//i);
+});
+
+test("historical view is not live and provides a clear return to latest", () => {
+  const html = renderRoom({ ...fixture, latest: false, hasMore: true });
+  assert.match(html, /<section id="conversation-panel"/);
+  assert.doesNotMatch(html, /data-live="true"|<script/);
+  assert.match(html, /href="\/room">Latest messages<\/a>/);
+  assert.match(html, /href="\/room\?after=2"/);
+  assert.throws(() => renderRoom({ ...fixture, latest: 1 }));
+});
+
+test("room uses a viewport-sized chat session with a persistent accessible composer", () => {
+  const html = renderRoom({ ...fixture, latest: true });
+  assert.match(html, /class="shell room-shell"/);
+  assert.match(html, /<header class="chat-header"/);
+  assert.match(html, /<main class="chat-main"/);
+  assert.match(html, /<section class="composer-panel"/);
+  assert.match(html, /height:\s*100dvh/);
+  assert.match(html, /env\(safe-area-inset-bottom\)/);
+  assert.match(html, /class="message mine"/);
+  assert.match(html, /class="message"/);
+  assert.match(html, /<label[^>]*for="message-body"/);
+  assert.match(html, /<textarea[^>]*placeholder="Message the room"/);
+  assert.match(html, /<button type="submit">Send message<\/button>/);
+  assert.match(html, /<form action="\/auth\/logout" method="post"/);
+  assert.doesNotMatch(renderLogin(), /class="shell room-shell"/);
+});
+
+test("only the latest panel includes a cursor for its last visible message", () => {
+  assert.match(renderRoom({ ...fixture, latest: true }), /id="conversation-panel"[^>]*data-cursor="2"/);
+  assert.match(renderRoom({ ...fixture, messages: [], latest: true }), /id="conversation-panel"[^>]*data-cursor="0"/);
+  assert.doesNotMatch(renderRoom(fixture), /data-cursor=/);
+});

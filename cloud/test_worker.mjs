@@ -67,6 +67,13 @@ function fixture() {
       return messages.filter(row => String(row.repo_id) === String(repoId) && row.id > after)
         .slice(0, limit);
     },
+    async readLatestCursor(repoId) {
+      return messages.filter(row=>row.repo_id===repoId).at(-1)?.id??0;
+    },
+    async readLatestMessages(repoId, limit) {
+      calls.read.push({repoId, latest: true, limit});
+      return messages.filter(row => String(row.repo_id) === String(repoId)).slice(-limit);
+    },
     async appendMessage(repoId, member, body, requestId, nowMs) {
       calls.append.push({ repoId, member, body, requestId, nowMs });
       const prior = messages.find(row => String(row.repo_id) === String(repoId)
@@ -209,6 +216,59 @@ test("standalone worker export and one-use browser-bound login flow", async () =
   assert.equal(f.sessions.size, 1);
 });
 
+test("GitHub issuer callback accepts only the canonical issuer and still consumes state once", async () => {
+  const f = fixture();
+  const active = await begin(f);
+  const callback = new URLSearchParams({code: "fixture-code-a", state: active.state,
+    iss: "https://github.com/login/oauth"});
+  const valid = await f.get("/auth/github/callback?" + callback, active.cookie);
+  assert.equal(valid.status, 303);
+  assert.equal(valid.headers.get("location"), "/room");
+  assert.equal(f.calls.exchange.length, 1);
+  assert.equal(f.calls.verify.length, 1);
+  isDenied(await f.get("/auth/github/callback?" + callback, active.cookie));
+  assert.equal(f.calls.exchange.length, 1);
+});
+
+test("incorrect, duplicate and unexpected callback parameters stay denied before token exchange", async () => {
+  const f = fixture();
+  for (const extra of [
+    [["iss", "https://example.invalid/login/oauth"]],
+    [["iss", "https://github.com/login/oauth"], ["iss", "https://github.com/login/oauth"]],
+    [["iss", "https://github.com/login/oauth/"]],
+    [["iss", "https://github.com/login/oauth"], ["unexpected", "fixture"]],
+  ]) {
+    const active = await begin(f);
+    const params = new URLSearchParams([["code", "fixture-code-a"], ["state", active.state], ...extra]);
+    isDenied(await f.get("/auth/github/callback?" + params, active.cookie));
+  }
+  assert.equal(f.calls.exchange.length, 0);
+  assert.equal(f.calls.verify.length, 0);
+});
+
+test("authenticated form page preserves same-origin browser POSTs without disclosing OAuth callbacks", async () => {
+  const f = fixture();
+  const beginRecord = await begin(f);
+  const callback = await finish(f, beginRecord, "fixture-code-a");
+  assert.equal(callback.headers.get("referrer-policy"), "no-referrer");
+  const cookie = cookiePair(callback, "rooms_session");
+  const room = await f.get("/room", cookie);
+  assert.equal(room.status, 200);
+  assert.equal(room.headers.get("referrer-policy"), "same-origin");
+  assert.match(room.headers.get("content-security-policy"), /form-action 'self'/);
+  const csrf = f.sealedCookies.get(cookie.split("=")[1]).csrf;
+  const fields = {body:"fixture message", csrf, request_id:opaque(143)};
+  isDenied(await f.post("/room/post", cookie, fields, "null"));
+  isDenied(await f.post("/room/post", cookie, fields, "https://external.invalid"));
+  assert.equal(f.messages.length, 0);
+  const posted = await f.post("/room/post", cookie, fields, origin);
+  assert.equal(posted.status, 303);
+  assert.equal(f.messages.length, 1);
+  const logout = await f.post("/auth/logout", cookie, {csrf}, origin);
+  assert.equal(logout.status, 303);
+  assert.equal((await f.get("/room", cookie)).status, 401);
+});
+
 test("room reads and writes recheck membership; two approved chat identities share plain text", async () => {
   const f = fixture();
   const alice = await login(f, "fixture-code-a");
@@ -306,7 +366,7 @@ test("accepted message text remains displayable and control text is denied befor
   assert.equal(result.status,200);
   const html=await result.text();
   assert.ok(html.includes("Unicode café"));
-  assert.ok(html.includes("Page limit: 50"));
+  assert.ok(html.includes("recent message"));
 });
 
 test("logout revokes server-side session; chat routes do not expose unrelated operations", async () => {
@@ -329,4 +389,71 @@ test("logout revokes server-side session; chat routes do not expose unrelated op
     assert.equal(response.status, 404);
   }
   assert.equal(f.messages.length, 0);
+});
+
+test("latest room is bounded, historical paging remains available, and posting returns to latest", async () => {
+  const f = fixture();
+  const alice = await login(f, "fixture-code-a");
+  for (let i=1; i<=65; i++) {
+    await f.store.appendMessage(1001, MEMBER_A, "fixture message "+String(i).padStart(3,"0"), opaque(3000+i), Date.now());
+  }
+  const latest = await f.get("/room", alice.cookie);
+  assert.equal(latest.status, 200);
+  const html = await latest.text();
+  assert.match(html, /fixture message 016/);
+  assert.match(html, /fixture message 065/);
+  assert.doesNotMatch(html, /fixture message 015/);
+  assert.deepEqual(f.calls.read.at(-1), {repoId:1001,latest:true,limit:50});
+  const historical = await f.get("/room?after=0", alice.cookie);
+  assert.equal(historical.status,200);
+  const old = await historical.text();
+  assert.match(old,/fixture message 001/);
+  assert.match(old,/fixture message 050/);
+  assert.doesNotMatch(old,/fixture message 051/);
+  assert.match(old,/after=50/);
+  const posted=await f.post("/room/post",alice.cookie,{body:"Newest message",csrf:alice.csrf,request_id:opaque(4000)});
+  assert.equal(posted.status,303);
+  assert.equal(posted.headers.get("location"),"/room");
+});
+
+test("only the authenticated latest room may load the fixed same-origin polling script", async () => {
+  const f = fixture();
+  const alice = await login(f, "fixture-code-a");
+  const latest = await f.get("/room", alice.cookie);
+  assert.match(latest.headers.get("content-security-policy"), /script-src 'self'/);
+  assert.match(latest.headers.get("content-security-policy"), /connect-src 'self'/);
+  assert.match(await latest.text(), /<script defer src="\/assets\/room-live\.js"><\/script>/);
+  for (const path of ["/", "/room?after=0"]) {
+    const page=await f.get(path,path==="/"?"":alice.cookie);
+    assert.doesNotMatch(page.headers.get("content-security-policy"),/script-src|connect-src/);
+    assert.doesNotMatch(await page.text(), /<script/);
+  }
+  const script = await f.get("/assets/room-live.js");
+  assert.equal(script.status, 200);
+  assert.match(script.headers.get("content-type"), /^text\/javascript/);
+  assert.equal(script.headers.get("x-content-type-options"),"nosniff");
+  assert.doesNotMatch(await script.text(),/fixture-client-secret|invented-provider-token/);
+  assert.equal((await f.get("/assets/room-live.js?other=1")).status,400);
+  assert.equal((await f.post("/assets/room-live.js",alice.cookie,{})).status,405);
+  assert.equal((await f.get("/room")).status,401);
+});
+
+test("room stream signals changes only after current human authorization", async () => {
+  const f = fixture();
+  const path="/room/events?after=0";
+  assert.equal((await f.get(path)).status,401);
+  const alice=await login(f,"fixture-code-a");
+  await f.store.appendMessage(1001,MEMBER_A,"private fixture text",opaque(5000),Date.now());
+  const signal=await f.get(path,alice.cookie);
+  assert.equal(signal.status,200);
+  assert.match(signal.headers.get("content-type"),/^text\/event-stream/);
+  assert.equal(signal.headers.get("cache-control"),"no-store, no-transform");
+  const body=await signal.text();
+  assert.match(body,/event: refresh\ndata: changed\n\n/);
+  assert.doesNotMatch(body,/private fixture text|fixture-owner|invented-provider-token/);
+  assert.equal((await f.get("/room/events?after=invalid",alice.cookie)).status,400);
+  assert.equal((await f.get("/room/events",alice.cookie)).status,400);
+  assert.equal((await f.get(path,alice.cookie,"https://external.invalid")).status,403);
+  f.members.delete(TOKEN_A);
+  assert.equal((await f.get(path,alice.cookie)).status,403);
 });

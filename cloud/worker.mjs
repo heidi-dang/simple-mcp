@@ -3,13 +3,15 @@ import { RoomStore, validRoomBody } from "./rooms_store.mjs";
 import * as github from "./github_auth.mjs";
 import * as sessionCrypto from "./rooms_session.mjs";
 import { renderLogin, renderRoom } from "./rooms_view.mjs";
+import { ROOM_LIVE_SCRIPT } from "./room_live.mjs";
+import { createRoomEventStream } from "./room_stream.mjs";
 
 const PAGE = 50;
 const MAX_FORM_BYTES = 65536;
 const LOGIN_MS = 300000;
 const SESSION_MS = 900000;
 const ROLE = new Set(["admin", "maintain", "write"]);
-const ROUTES = new Set(["/", "/auth/github/start", "/auth/github/callback", "/room", "/room/post", "/auth/logout"]);
+const ROUTES = new Set(["/", "/auth/github/start", "/auth/github/callback", "/room", "/room/post", "/auth/logout", "/assets/room-live.js", "/room/events"]);
 
 function configFrom(env) {
   const repoId = Number(env.REPO_ID), ownerId = Number(env.OWNER_ID);
@@ -24,11 +26,15 @@ function configFrom(env) {
   return { origin, repoId, ownerId, ownerLogin: env.OWNER_LOGIN, repoName: env.REPO_NAME,
     clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET };
 }
-function response(status, text, { html=false, location, cookies=[] }={}) {
+function response(status, text, { html=false, location, cookies=[], formPage=false, live=false, script=false, eventStream=false }={}) {
   const headers = new Headers({
-    "content-type": html ? "text/html; charset=utf-8" : "text/plain; charset=utf-8",
-    "cache-control":"no-store", "x-content-type-options":"nosniff", "referrer-policy":"no-referrer",
-    "content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "content-type": eventStream ? "text/event-stream; charset=utf-8" : script ? "text/javascript; charset=utf-8" : html ? "text/html; charset=utf-8" : "text/plain; charset=utf-8",
+    "cache-control":eventStream ? "no-store, no-transform" : "no-store", "x-content-type-options":"nosniff",
+    // Native browser form submissions under no-referrer send Origin: null.
+    // Keep OAuth redirects private; only the authenticated form document
+    // may send a same-origin referrer, never one to external sites.
+    "referrer-policy":formPage ? "same-origin" : "no-referrer",
+    "content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" + (live ? "; script-src 'self'; connect-src 'self'" : ""),
     "x-robots-tag":"noindex, nofollow", "permissions-policy":"camera=(), microphone=(), geolocation=()",
     "strict-transport-security":"max-age=31536000"
   });
@@ -95,8 +101,12 @@ export function createHandler({store,auth=github,session=sessionCrypto}) {
     if(!ROUTES.has(path)) return response(404,"Not found");
     const method=request.method;
     if((path==="/room/post"||path==="/auth/logout")?method!=="POST":method!=="GET") return response(405,"Method not allowed");
-    if(method==="POST"&&request.headers.get("origin")!==config.origin) return response(403,"Room access denied");
+    if((method==="POST"||path==="/room/events"&&request.headers.has("origin"))&&request.headers.get("origin")!==config.origin) return response(403,"Room access denied");
     try {
+      if(path==="/assets/room-live.js") {
+        if(url.search)return response(400,"Invalid request");
+        return response(200,ROOM_LIVE_SCRIPT,{script:true});
+      }
       if(path==="/auth/github/start") {
         if(url.search)return response(400,"Invalid login request");
         const pending=await session.beginLogin(env.SESSION_KEY,now);
@@ -106,7 +116,13 @@ export function createHandler({store,auth=github,session=sessionCrypto}) {
         return response(303,"Continue with GitHub",{location:authUrl.href,cookies:[cookie("rooms_login",pending.cookie,300,"/auth/github/callback")]});
       }
       if(path==="/auth/github/callback") {
-        if(!exactQuery(url,["code","state"]))return response(403,"Login denied");
+        // GitHub includes its OAuth issuer in current authorization responses.
+        // Accept only the exact canonical issuer, alongside the legacy two-field
+        // response. Never accept a caller-chosen provider or duplicate fields.
+        const validCallback=exactQuery(url,["code","state"]) ||
+          (exactQuery(url,["code","state","iss"]) &&
+            url.searchParams.get("iss")==="https://github.com/login/oauth");
+        if(!validCallback)return response(403,"Login denied");
         const sealed=cookieValue(request,"rooms_login"), code=url.searchParams.get("code"), state=url.searchParams.get("state");
         if(!sealed||!/^[A-Za-z0-9_-]{43}$/.test(state)||!/^[-\x21-\x7e]{1,512}$/.test(code))return response(403,"Login denied");
         const pending=await session.readLoginState(env.SESSION_KEY,sealed,state,now);
@@ -147,14 +163,24 @@ export function createHandler({store,auth=github,session=sessionCrypto}) {
         await store.revokeSession(hash);
         return response(403,"Room access denied",{cookies:[cookie("rooms_session","",0)]});
       }
+      if(path==="/room/events") {
+        const after=cursor(url);
+        if(!exactQuery(url,["after"])||after===null)return response(400,"Invalid cursor");
+        const stream=createRoomEventStream({after,
+          isActive:()=>store.activeSession(hash,Date.now()),
+          readCursor:()=>store.readLatestCursor(config.repoId)
+        });
+        return response(200,stream,{eventStream:true});
+      }
       if(path==="/room") {
         const after=cursor(url); if(after===null)return response(400,"Invalid cursor");
-        const rows=await store.readMessages(config.repoId,after,PAGE+1);
-        return response(200,renderRoom({member,messages:rows.slice(0,PAGE),csrf:current.csrf,requestId:session.randomToken(),after,hasMore:rows.length>PAGE,pageLimit:PAGE}),{html:true});
+        const latest=!url.search;
+        const rows=latest ? await store.readLatestMessages(config.repoId,PAGE) : await store.readMessages(config.repoId,after,PAGE+1);
+        return response(200,renderRoom({member,messages:rows.slice(0,PAGE),csrf:current.csrf,requestId:session.randomToken(),after,hasMore:!latest&&rows.length>PAGE,pageLimit:PAGE,latest}),{html:true,formPage:true,live:latest});
       }
       if(!await store.activeSession(hash,Date.now()))return response(403,"Room access denied");
-      const posted=await store.appendMessage(config.repoId,member,data.body,data.request_id,Date.now());
-      return response(303,"Message posted",{location:posted.id>PAGE?`/room?after=${posted.id-1}`:"/room"});
+      await store.appendMessage(config.repoId,member,data.body,data.request_id,Date.now());
+      return response(303,"Message posted",{location:"/room"});
     } catch(error) {
       // No provider, credential or database detail is exposed.
       return response(error instanceof TypeError||error instanceof URIError?400:503,"Room request could not be completed");

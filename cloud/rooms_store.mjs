@@ -100,6 +100,37 @@ export class RoomStore {
     return rows;
   }
 
+  async readLatestCursor(repoId) {
+    safeInteger(repoId,1);
+    const row=await this.#db.prepare(
+      "SELECT repo_id,id FROM room_messages WHERE repo_id=? ORDER BY id DESC LIMIT 1"
+    ).bind(repoId).first();
+    if(row==null)return 0;
+    if(row.repo_id!==repoId)throw new Error("Unexpected room cursor");
+    return safeInteger(row.id,1);
+  }
+
+  async readLatestMessages(repoId, limit=50) {
+    safeInteger(repoId, 1);
+    safeInteger(limit, 1, MAX_PAGE);
+    // Select only the bounded tail through the existing repository/ID index.
+    // Validate the database's descending order before reversing for display.
+    const response = await this.#db.prepare(
+      "SELECT id,repo_id,author_id,author_name,body,created_at,request_id FROM room_messages WHERE repo_id=? ORDER BY id DESC LIMIT ?"
+    ).bind(repoId, limit).all();
+    if (!response || response.success !== true || !Array.isArray(response.results)
+        || response.results.length > limit) {
+      throw new Error("Unexpected room page");
+    }
+    const rows = response.results.map(row => message(row, repoId));
+    let previous;
+    for (const row of rows) {
+      if (previous !== undefined && row.id >= previous) throw new Error("Unexpected room order");
+      previous = row.id;
+    }
+    return rows.reverse();
+  }
+
   async appendMessage(repoId, member, body, requestId, nowMs) {
     safeInteger(repoId, 1);
     if (!member || typeof member !== "object" || Array.isArray(member)) {

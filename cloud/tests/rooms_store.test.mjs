@@ -58,6 +58,52 @@ test("message rows are plain text, repo-scoped, ordered and cursor-bounded", asy
   assert.deepEqual(await store.readMessages(8), [hidden]);
 });
 
+test("latest messages show the most recent bounded window in chronological ID order", async t => {
+  const { store } = fixture(t);
+  assert.deepEqual(await store.readLatestMessages(7), []);
+  const rows = [];
+  for (let i = 0; i < 110; i++) {
+    rows.push(await store.appendMessage(7, member, "Message " + i, "key-" + i, NOW - i));
+    await store.appendMessage(8, member, "Other room " + i, "key-" + i, NOW);
+  }
+  // IDs, not potentially regressed timestamps, define stable transcript order.
+  assert.deepEqual(await store.readLatestMessages(7), rows.slice(-50));
+  assert.deepEqual(await store.readLatestMessages(7, 100), rows.slice(-100));
+  assert.deepEqual(await store.readLatestMessages(7, 1), rows.slice(-1));
+  assert.deepEqual(await store.readLatestMessages(8, 1), await store.readMessages(8, rows.at(-1).id, 1));
+  assert.deepEqual(await store.readLatestMessages(9, 1), []);
+});
+
+test("latest message pages retain repository, limit and result validation", async t => {
+  const { store } = fixture(t);
+  for (const bad of [0, -1, true, "7", 1.5, Number.MAX_SAFE_INTEGER+1]) {
+    await assert.rejects(store.readLatestMessages(bad));
+  }
+  for (const bad of [0, 101, 1.5, "50", true]) {
+    await assert.rejects(store.readLatestMessages(7, bad));
+  }
+  const one = await store.appendMessage(7, member, "One", "one", NOW);
+  const two = await store.appendMessage(7, member, "Two", "two", NOW);
+  const wrongRepo = { ...one, repo_id: 8 };
+  const malformed = { ...two, id: true };
+  const fixtures = [
+    { success: false, results: [two] },
+    { success: true, results: null },
+    { success: true, results: [two, one, one] },
+    { success: true, results: [one, two] },
+    { success: true, results: [two, two] },
+    { success: true, results: [wrongRepo] },
+    { success: true, results: [malformed] },
+  ];
+  for (const result of fixtures) {
+    // Emulate a failing/corrupt database contract, not application behavior.
+    const broken = new RoomStore({
+      prepare: () => ({ bind: () => ({ all: async () => result }) }),
+    });
+    await assert.rejects(broken.readLatestMessages(7, 2));
+  }
+});
+
 test("exact duplicate returns old row, conflicting content rejects, distinct actor/repo independent", async t => {
   const { store } = fixture(t);
   const first = await store.appendMessage(7, member, "Once", "key", NOW);
@@ -174,4 +220,22 @@ test("digest records require bounded canonical hashes and times", async t => {
   }
   await assert.rejects(store.beginSession(hash(1),NOW+86_400_001,NOW));
   await assert.rejects(store.beginState(hash(1),NOW+100,NaN));
+});
+
+test("room signal queries only the latest identifier for its own repository", async t=>{
+  const {store}=fixture(t);
+  assert.equal(await store.readLatestCursor(7),0);
+  const one=await store.appendMessage(7,member,"Fixture one","first",NOW);
+  await store.appendMessage(8,member,"Other repo","other",NOW);
+  const two=await store.appendMessage(7,member,"Fixture two","second",NOW);
+  assert.equal(await store.readLatestCursor(7),two.id);
+  assert.ok(await store.readLatestCursor(8)>one.id);
+  assert.equal(await store.readLatestCursor(9),0);
+  await assert.rejects(store.readLatestCursor(-1));
+  const broken=new RoomStore({prepare(sql){
+    assert.match(sql,/SELECT repo_id,id FROM room_messages/);
+    assert.doesNotMatch(sql,/body|author_id|request_id/);
+    return {bind:()=>({first:async()=>({repo_id:8,id:1})})};
+  }});
+  await assert.rejects(broken.readLatestCursor(7));
 });
