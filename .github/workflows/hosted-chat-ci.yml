@@ -1,0 +1,31 @@
+name: Hosted chat CI
+
+on:
+  pull_request:
+    branches: [main, feature/hosted-rooms-chat]
+    paths:
+      - 'cloud/**'
+      - '.github/workflows/hosted-chat-ci.yml'
+  push:
+    branches: [feature/hosted-rooms-chat]
+    paths:
+      - 'cloud/**'
+      - '.github/workflows/hosted-chat-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  chat-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: cloud
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.24.0'
+      - name: Run hosted room tests
+        run: npm test
