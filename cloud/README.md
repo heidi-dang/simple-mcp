@@ -16,10 +16,17 @@ The default room view displays the latest 50 messages in chronological order. Fu
 
 ## Verification
 
-From the repository root, run `npm ci --ignore-scripts` and `npm test`. The source was extracted from the independently tested chat-only cloud directory of Simple-MCP. The Node suite includes real Web Crypto and ephemeral SQLite-shaped D1 storage, with fictional GitHub responses and no external requests. Worker provider, storage and authentication primitives are isolated from existing MCP code.
+From the repository root, enter `cloud/`, then run `npm ci --ignore-scripts` and `npm test`. The source was extracted from the independently tested chat-only cloud directory of Simple-MCP. The Node suite includes real Web Crypto and ephemeral SQLite-shaped D1 storage, with fictional GitHub responses and no external requests. Worker provider, storage and authentication primitives are isolated from existing MCP code.
 
 The initial hosted release is live at https://rooms.heidiai.com.au. The repository owner verified GitHub sign-in and posting from an iPhone. Automated fixtures cover two distinct fictional collaborators, identity isolation, logout and permission revocation; a second real collaborator and production revocation have not yet been verified. Local tests do not by themselves qualify a new hosted release. Before publishing an update, verify the exact source, locked dependencies, build, scoped deployment and browser behavior. Do not enable paid plans or expose an existing computer-control service.
 
 ## Reconciliation checkpoint
 
-This branch ports the independently hosted human-chat dashboard from source `fd66ce04185e23809b4877203968612d759446d9` into `cloud/`. The original branch had 37 passing tests. Importing the updated regression tests first produced 20 expected failures; synchronizing the corresponding chat-only source restored 60/60 passing tests. This is a local source reconciliation, not a new deployment. No server, tunnel, computer-control tools, credentials, production data, or workflows were changed. The separate isolated Grok test demonstrated a read-only synthetic message; it is not a production room participant or a computer execution integration.
+This branch ports the independently hosted human-chat dashboard from source `fd66ce04185e23809b4877203968612d759446d9` into `cloud/`. The original branch had 37 passing tests. Importing the updated regression tests first produced 20 expected failures; synchronizing the corresponding chat-only source restored 60/60 passing tests. This is a local source reconciliation, not a new deployment. No server, tunnel, computer-control tools, credentials, production data, or workflows were changed. The separate isolated trial has now verified an external AI reading explicitly shared synthetic text, submitting a private draft, and a human owner reviewing and viewing that contribution. It does not provide production room or computer access.
+
+## Local handoff checklist
+
+- Reconciled candidate verified on Node 22.24.0: 60 tests passed, zero failures or skips.
+- Existing hosted human room remains unchanged. Owner sign-in and posting have been demonstrated; real second-collaborator qualification is deferred.
+- The isolated AI trial is a separate deployment and storage boundary. Do not copy its private configuration, review contents, or credentials into this repository.
+- This branch is a local candidate only; source publication and a new hosted deployment are separate release decisions.
