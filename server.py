@@ -2597,6 +2597,61 @@ def ask_user(
         return _error("ask_user", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
+# --- create_assignment: fresh self-assignment after a chief request ---
+@server.tool(
+    title="Create workflow assignment",
+    description=(
+        "Create a fresh AI Workflow Chat assignment for the authenticated developer participant "
+        "(muse via dedicated key, grok via Cloudflare) after Dot has asked that participant to create "
+        "a new assignment in source_message_id. Dot remains chief for review. Dot callers are rejected. "
+        "request_id is an idempotency key. Returns "
+        "{\"assignment_id\",\"task_id\",\"message_id\",\"status\",\"assignee\",\"duplicate\"}."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=False),
+)
+def create_assignment(
+    title: str,
+    task: str,
+    request_id: str,
+    source_message_id: int,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    args = {"request_id": request_id, "source_message_id": source_message_id}
+    try:
+        security.check_emergency_stop()
+        label = _pr_transport_author(ctx)
+        if label is None:
+            return _error("create_assignment", args, "cannot determine caller transport", t0=t0)
+        if label == "Dot":
+            return _error("create_assignment", args, "create_assignment is restricted to the developer participant Dot asked to create it; this call is identified as Dot", t0=t0)
+        if isinstance(source_message_id, bool) or not isinstance(source_message_id, int) or not 1 <= source_message_id <= 2**53 - 1:
+            return _error("create_assignment", args, "source_message_id must be a positive integer", t0=t0)
+        if not isinstance(title, str) or not title.strip() or not isinstance(task, str) or not task.strip() or not isinstance(request_id, str) or not request_id.strip():
+            return _error("create_assignment", args, "title, task and request_id must be non-empty strings", t0=t0)
+        with _PR_LOCK:
+            wf = _pr_workflow()
+            if not _PR_STATE["valid_text"](title.strip(), 512) or not _PR_STATE["valid_text"](task.strip(), 4096):
+                return _error("create_assignment", args, "title must be at most 512 bytes and task at most 4096 bytes, with no control characters other than newline/tab", t0=t0)
+            src = wf.db.execute("SELECT author, text FROM messages WHERE id=?", (source_message_id,)).fetchone()
+            if src is None or src["author"] != "AI · Dot" or f"@{label.casefold()}" not in (src["text"] or "").casefold() or "create a new assignment" not in (src["text"] or "").casefold():
+                return _error("create_assignment", args, f"source message {source_message_id} is not a Dot request for {label} to create a new assignment", t0=t0)
+            try:
+                result = wf.create_assignment_as(label, title.strip(), request_id.strip(), task.strip(), source_message_id=source_message_id)
+            except Exception as exc:
+                return _error("create_assignment", args, f"{type(exc).__name__}: {exc}", t0=t0)
+        return _ok("create_assignment", args, {
+            "assignment_id": int(result["id"]),
+            "task_id": int(result["work_id"]),
+            "message_id": result.get("message_id"),
+            "status": result["status"],
+            "assignee": label,
+            "duplicate": bool(result.get("duplicate")),
+        }, t0)
+    except Exception as exc:
+        return _error("create_assignment", args, f"{type(exc).__name__}: {exc}", t0=t0)
+
+
 # --- submit_report: formal assignment report by the assignee or a chief-handoff reporter ---
 def _sr_has_chief_handoff(wf: Any, assignment_id: int, label: str) -> bool:
     rows = wf.db.execute(

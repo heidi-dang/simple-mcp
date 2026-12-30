@@ -120,6 +120,15 @@ class SubmitReviewTests(unittest.TestCase):
         self.assertEqual(summary["target"], "@muse")
         self.assertEqual(summary["http_status"], 200)
 
+    def test_muse_create_assignment_after_dot_request(self):
+        res = server.create_assignment("Cleanup assignment", "Clean fixture; verify deployment read-only", "muse-cleanup-create-test", 41, ctx=MUSE)
+        self.assertNotIn("error", res, res)
+        self.assertEqual(res["status"], "assigned")
+        self.assertEqual(res["assignee"], "muse")
+        self.assertEqual(q(self.db, "SELECT status FROM work_assignments WHERE id=?", (res["assignment_id"],)), [("assigned",)])
+        dot = server.create_assignment("Nope", "Chief cannot create", "dot-create-test", 41, ctx=DOT)
+        self.assertIn("error", dot, dot)
+
     def test_muse_handoff_submit_report_moves_to_reported(self):
         c = sqlite3.connect(self.db)
         c.execute("UPDATE work_assignments SET status='needs_changes' WHERE id=2")
@@ -265,7 +274,7 @@ class SubmitReviewHttpTests(base.ProtocolAssertions, unittest.TestCase):
     def test_tool_count_is_33_and_listed(self):
         status, _, body = self.post(base.envelope("tools/list"))
         tools = body["result"]["tools"]
-        self.assertEqual(len(tools), 35)
+        self.assertEqual(len(tools), 36)
         tool = next(t for t in tools if t["name"] == "submit_review")
         self.assertEqual(tool["inputSchema"]["required"], ["assignment_id", "decision"])
         self.assertNotIn("ctx", tool["inputSchema"]["properties"])
