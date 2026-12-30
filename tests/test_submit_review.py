@@ -120,6 +120,21 @@ class SubmitReviewTests(unittest.TestCase):
         self.assertEqual(summary["target"], "@muse")
         self.assertEqual(summary["http_status"], 200)
 
+    def test_muse_handoff_submit_report_moves_to_reported(self):
+        c = sqlite3.connect(self.db)
+        c.execute("UPDATE work_assignments SET status='needs_changes' WHERE id=2")
+        c.commit(); c.close()
+        res = server.submit_report(2, "muse-task5-formal-report-test", "Task 5 formal report test", ctx=MUSE)
+        self.assertNotIn("error", res, res)
+        self.assertEqual(res["status"], "reported")
+        self.assertEqual(res["reporter"], "AI · muse")
+        self.assertEqual(q(self.db, "SELECT status FROM work_assignments WHERE id=2"), [("reported",)])
+        msg = q(self.db, "SELECT author, text FROM messages WHERE id=?", (res["message_id"],))[0]
+        self.assertEqual(msg[0], "AI · muse")
+        self.assertTrue(msg[1].startswith("Report for assignment #2\n"))
+        dot = server.submit_report(2, "dot-report-test", "Chief cannot report", ctx=DOT)
+        self.assertIn("error", dot, dot)
+
     def test_muse_transport_is_rejected(self):
         before = self.counts()
         res = server.submit_review(2, "needs_changes", "please revise", ctx=MUSE)
@@ -250,7 +265,7 @@ class SubmitReviewHttpTests(base.ProtocolAssertions, unittest.TestCase):
     def test_tool_count_is_33_and_listed(self):
         status, _, body = self.post(base.envelope("tools/list"))
         tools = body["result"]["tools"]
-        self.assertEqual(len(tools), 34)
+        self.assertEqual(len(tools), 35)
         tool = next(t for t in tools if t["name"] == "submit_review")
         self.assertEqual(tool["inputSchema"]["required"], ["assignment_id", "decision"])
         self.assertNotIn("ctx", tool["inputSchema"]["properties"])

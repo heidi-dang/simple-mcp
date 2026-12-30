@@ -2597,6 +2597,87 @@ def ask_user(
         return _error("ask_user", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
+# --- submit_report: formal assignment report by the assignee or a chief-handoff reporter ---
+def _sr_has_chief_handoff(wf: Any, assignment_id: int, label: str) -> bool:
+    rows = wf.db.execute(
+        "SELECT text FROM messages WHERE author='AI · Dot' ORDER BY id DESC LIMIT 100"
+    ).fetchall()
+    mention = f"@{label.casefold()}"
+    refs = (f"Reply on assignment #{assignment_id}\n", f"Review of assignment #{assignment_id} ·", f"assignment #{assignment_id}")
+    for row in rows:
+        text = row["text"] or ""
+        if mention in text.casefold() and any(ref in text for ref in refs):
+            return True
+    return False
+
+
+@server.tool(
+    title="Submit formal assignment report",
+    description=(
+        "File a formal report for an AI Workflow Chat assignment, moving it from 'assigned' or "
+        "'needs_changes' to 'reported' so the chief can use submit_review. The caller is identified "
+        "exactly like post_reply: a dedicated muse key is muse, Cloudflare calls are grok, and local or "
+        "OpenAI Secure MCP Tunnel calls are Dot. Dot is rejected. The reporter must be the assignment "
+        "assignee, except muse may report after a Dot handoff message mentioning @muse for that assignment. "
+        "request_id is an idempotency key. text is the formal report body, at most 16000 bytes. "
+        "Returns {\"assignment_id\",\"task_id\",\"report_id\",\"message_id\",\"status\",\"reporter\",\"duplicate\"}."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=False),
+)
+def submit_report(
+    assignment_id: int,
+    request_id: str,
+    text: str,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    args = {"assignment_id": assignment_id, "request_id": request_id}
+    try:
+        security.check_emergency_stop()
+        label = _pr_transport_author(ctx)
+        if label is None:
+            return _error("submit_report", args, "cannot determine caller transport", t0=t0)
+        if label == "Dot":
+            return _error("submit_report", args, "submit_report is restricted to the assignee or handoff reporter; this call is identified as Dot", t0=t0)
+        if isinstance(assignment_id, bool) or not isinstance(assignment_id, int) or not 1 <= assignment_id <= 2**53 - 1:
+            return _error("submit_report", args, "assignment_id must be a positive integer", t0=t0)
+        if not isinstance(request_id, str) or not request_id.strip():
+            return _error("submit_report", args, "request_id must be a non-empty string", t0=t0)
+        if not isinstance(text, str) or not text.strip():
+            return _error("submit_report", args, "text must be a non-empty string", t0=t0)
+        with _PR_LOCK:
+            wf = _pr_workflow()
+            if not _PR_STATE["valid_text"](text.strip(), 16000):
+                return _error("submit_report", args, "text must be at most 16000 bytes with no control characters other than newline/tab", t0=t0)
+            row = wf.db.execute(
+                "SELECT a.id, a.work_id, a.status, p.label AS assignee FROM work_assignments a "
+                "JOIN participants p ON p.id=a.assignee WHERE a.id=?",
+                (assignment_id,),
+            ).fetchone()
+            if row is None:
+                return _error("submit_report", args, f"assignment {assignment_id} not found", t0=t0)
+            allow_handoff = label == "muse" and row["assignee"] != label and _sr_has_chief_handoff(wf, assignment_id, label)
+            if row["assignee"] != label and not allow_handoff:
+                return _error("submit_report", args, f"assignment {assignment_id} is assigned to {row['assignee']}; this call is identified as {label}", t0=t0)
+            try:
+                result = wf.report_as(label, assignment_id, request_id.strip(), text.strip(), allow_handoff=allow_handoff)
+            except Exception as exc:
+                return _error("submit_report", args, f"{type(exc).__name__}: {exc}", t0=t0)
+            status = wf.db.execute("SELECT status FROM work_assignments WHERE id=?", (assignment_id,)).fetchone()["status"]
+        return _ok("submit_report", args, {
+            "assignment_id": assignment_id,
+            "task_id": int(row["work_id"]),
+            "report_id": int(result["id"]),
+            "message_id": result.get("message_id"),
+            "status": status,
+            "reporter": f"AI · {label}",
+            "duplicate": bool(result.get("duplicate")),
+        }, t0)
+    except Exception as exc:
+        return _error("submit_report", args, f"{type(exc).__name__}: {exc}", t0=t0)
+
+
+
 # --- submit_review: chief (Dot) review of a reported AI Workflow Chat assignment ---
 _SR_DECISIONS = ("reviewed", "needs_changes")
 _SR_DEFAULT_NOTE = "Reviewed by the chief via submit_review."
