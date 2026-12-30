@@ -131,3 +131,40 @@ class LoopbackFinalCycleTests(unittest.TestCase):
             proc.kill(); proc.wait(timeout=5)
         finally:
             if proc.poll() is None: proc.kill(); proc.wait(timeout=5)
+
+
+class LoopbackEvidenceCycleTests(LoopbackFinalCycleTests):
+    def test_ordinary_http_rate_accumulation_is_bounded(self):
+        status,created=self.req("/tasks","alice-token",{"title":"rate"}); self.assertEqual(status,201)
+        with mock.patch.object(svc,"MAX_RATE",3):
+            self.server.service.rates.clear()
+            codes=[self.req(f"/tasks/{created['id']}","alice-token")[0] for _ in range(5)]
+        self.assertEqual(codes,[200,200,200,401,401])
+        self.assertEqual(len(self.server.service.rates["alice"]),3)
+
+    def test_sigkill_restart_expired_row_removed_and_audit_coverage(self):
+        status,abandoned=self.req("/tasks","alice-token",{"title":"abandoned"}); self.assertEqual(status,201)
+        status,expired=self.req("/tasks","alice-token",{"title":"expired"}); self.assertEqual(status,201)
+        self.req(f"/tasks/{abandoned['id']}/update","alice-token",{"title":"updated"})
+        conn=sqlite3.connect(self.db); conn.execute("UPDATE tasks SET expires=? WHERE id=?",(int(time.time())-1,expired["id"])); conn.commit(); conn.close()
+        self.server.shutdown(); self.server.server_close()
+        env={**os.environ,"TASK_SERVICE_ENABLED":"1"}
+        proc=subprocess.Popen([sys.executable,"-B",str(Path(svc.__file__)),str(self.db),"0"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=env)
+        try:
+            self.base=f"http://127.0.0.1:{int(proc.stdout.readline())}"
+            self.assertEqual(self.req("/healthz")[0],200)
+            proc.kill(); proc.wait(timeout=5)
+            self.assertEqual(proc.returncode,-9)
+        finally:
+            if proc.poll() is None: proc.kill(); proc.wait(timeout=5)
+        proc=subprocess.Popen([sys.executable,"-B",str(Path(svc.__file__)),str(self.db),"0"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=env)
+        try:
+            self.base=f"http://127.0.0.1:{int(proc.stdout.readline())}"
+            self.assertEqual(self.req(f"/tasks/{abandoned['id']}","alice-token")[1]["status"],"failed")
+            self.assertEqual(self.req(f"/tasks/{expired['id']}","alice-token")[0],404)
+        finally:
+            proc.terminate(); proc.wait(timeout=5)
+        conn=sqlite3.connect(self.db)
+        self.assertIsNone(conn.execute("SELECT id FROM tasks WHERE id=?",(expired["id"],)).fetchone())
+        events={r[0] for r in conn.execute("SELECT event FROM audit")}; conn.close()
+        self.assertTrue({"created","updated","retrieved","denied"} <= events)

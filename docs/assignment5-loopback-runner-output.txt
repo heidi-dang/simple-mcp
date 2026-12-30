@@ -1,0 +1,27 @@
+test_http_grants_isolation_limits_audit_and_completion (test_loopback_task_service.LoopbackCycle2Tests.test_http_grants_isolation_limits_audit_and_completion) ... ok
+test_process_restart_persists_and_terminalizes_abandoned (test_loopback_task_service.LoopbackCycle2Tests.test_process_restart_persists_and_terminalizes_abandoned) ... /usr/lib/python3.12/unittest/case.py:589: ResourceWarning: unclosed file <_io.TextIOWrapper name=3 encoding='UTF-8'>
+  if method() is not None:
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_public_mode_denied_and_no_executor_imports (test_loopback_task_service.LoopbackCycle2Tests.test_public_mode_denied_and_no_executor_imports) ... ok
+test_update_cancel_denial_concurrency_rate_ttl (test_loopback_task_service.LoopbackCycle2Tests.test_update_cancel_denial_concurrency_rate_ttl) ... ok
+test_default_disabled_public_denial_and_abrupt_restart_cleanup (test_loopback_task_service.LoopbackEvidenceCycleTests.test_default_disabled_public_denial_and_abrupt_restart_cleanup) ... ok
+test_operation_wide_denial_terminal_and_bounds (test_loopback_task_service.LoopbackEvidenceCycleTests.test_operation_wide_denial_terminal_and_bounds) ... ok
+test_ordinary_http_rate_accumulation_is_bounded (test_loopback_task_service.LoopbackEvidenceCycleTests.test_ordinary_http_rate_accumulation_is_bounded) ... ok
+test_sigkill_restart_expired_row_removed_and_audit_coverage (test_loopback_task_service.LoopbackEvidenceCycleTests.test_sigkill_restart_expired_row_removed_and_audit_coverage) ... /tmp/muse-http-loopback-boundary/tests/test_loopback_task_service.py:160: ResourceWarning: unclosed file <_io.TextIOWrapper name=3 encoding='UTF-8'>
+  proc=subprocess.Popen([sys.executable,"-B",str(Path(svc.__file__)),str(self.db),"0"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=env)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.12/unittest/case.py:589: ResourceWarning: unclosed file <_io.TextIOWrapper name=4 encoding='UTF-8'>
+  if method() is not None:
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_default_disabled_public_denial_and_abrupt_restart_cleanup (test_loopback_task_service.LoopbackFinalCycleTests.test_default_disabled_public_denial_and_abrupt_restart_cleanup) ... ok
+test_operation_wide_denial_terminal_and_bounds (test_loopback_task_service.LoopbackFinalCycleTests.test_operation_wide_denial_terminal_and_bounds) ... ok
+test_http_grants_isolation_limits_audit_and_completion (test_loopback_task_service.LoopbackTaskServiceTests.test_http_grants_isolation_limits_audit_and_completion) ... ok
+test_process_restart_persists_and_terminalizes_abandoned (test_loopback_task_service.LoopbackTaskServiceTests.test_process_restart_persists_and_terminalizes_abandoned) ... ok
+test_public_mode_denied_and_no_executor_imports (test_loopback_task_service.LoopbackTaskServiceTests.test_public_mode_denied_and_no_executor_imports) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 8.244s
+
+OK

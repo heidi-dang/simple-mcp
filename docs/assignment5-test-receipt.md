@@ -20,3 +20,11 @@
 - Sanitized runner stdout tail: `Ran 145 tests` / `OK`.
 - HTTP/restart evidence: operation-wide revoked/expired grant denial, expired-record denial, retained-record cap, bounded rate accumulation, terminal retrieval, default-disabled startup, public-mode denial, abrupt disposable-process restart cleanup of expired/abandoned metadata, redacted audit.
 - Remaining loophole: this is a non-executing REST harness only; actual MCP protocol/execution, production identity, worker containment and deployment provenance remain unqualified/no-go.
+
+## Evidence cycle correction
+
+- Correction at `d6cd2b0`: 142 unique declarations + 3 inherited repeats = 145 collected. Earlier 139+6 was incorrect.
+- New revision inventory and counts are recorded in the formal report; sanitized actual loopback runner output is preserved in `docs/assignment5-loopback-runner-output.txt`.
+- Ordinary HTTP rate accumulation, SIGKILL termination/restart of disposable non-executing process, direct disposable DB expired-row removal, and audit coverage are asserted.
+- No release activation; actual MCP execution remains no-go/unqualified.
+- New revision: 144 declaration occurrences, 149 collected executions, 5 inherited repeats. Loopback 13/13; full 149/149; exit 0.
