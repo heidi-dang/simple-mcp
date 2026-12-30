@@ -1,0 +1,50 @@
+import hashlib,json,os,sqlite3,subprocess,sys,tempfile,threading,time,unittest,urllib.error,urllib.request
+from unittest import mock
+from pathlib import Path
+import loopback_task_service as svc
+
+class LoopbackTaskServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(); self.db=Path(self.tmp.name)/"grants.sqlite"
+        conn=sqlite3.connect(self.db); conn.execute("CREATE TABLE grants(id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)")
+        now=int(time.time())
+        for ident,token,expires,revoked in [("alice","alice-token",now+3600,0),("bob","bob-token",now+3600,0),("revoked","revoked-token",now+3600,1),("expired","expired-token",now-1,0)]:
+            conn.execute("INSERT INTO grants VALUES(?,?,?,?)",(ident,hashlib.sha256(token.encode()).hexdigest(),expires,revoked))
+        conn.commit(); conn.close()
+        self.server=svc.create_server(self.db); self.thread=threading.Thread(target=self.server.serve_forever,daemon=True); self.thread.start(); self.base=f"http://127.0.0.1:{self.server.server_address[1]}"
+    def tearDown(self): self.server.shutdown(); self.server.server_close(); self.tmp.cleanup()
+    def req(self,path,token=None,data=None):
+        headers={"Content-Type":"application/json"}
+        if token: headers["Authorization"]=f"Bearer {token}"
+        request=urllib.request.Request(self.base+path,data=json.dumps(data).encode() if data is not None else None,headers=headers,method="POST" if data is not None else "GET")
+        try:
+            with urllib.request.urlopen(request,timeout=5) as r: return r.status,json.loads(r.read())
+        except urllib.error.HTTPError as e: return e.code,json.loads(e.read())
+    def test_http_grants_isolation_limits_audit_and_completion(self):
+        self.assertEqual(self.req("/healthz")[0],200)
+        for token in (None,"wrong","revoked-token","expired-token"):
+            self.assertEqual(self.req("/tasks",token,{"title":"benign"})[0],401)
+        status,created=self.req("/tasks","alice-token",{"title":"benign"}); self.assertEqual(status,201)
+        self.assertEqual(self.req(f"/tasks/{created['id']}","bob-token")[0],404)
+        self.assertEqual(self.req(f"/tasks/{created['id']}","alice-token")[1]["status"],"working")
+        self.assertEqual(self.req("/tasks","alice-token",{"title":"x"*129})[0],400)
+        self.assertEqual(self.req(f"/tasks/{created['id']}/complete","alice-token",{})[1]["status"],"completed")
+        conn=sqlite3.connect(self.db); audit=conn.execute("SELECT event,caller_hash,task_hash FROM audit").fetchall(); conn.close()
+        self.assertTrue({"created","retrieved","terminal","denied"} <= {r[0] for r in audit})
+        self.assertNotIn("alice-token",str(audit)); self.assertNotIn(created["id"],str(audit))
+    def test_public_mode_denied_and_no_executor_imports(self):
+        with mock.patch.dict(os.environ,{"TASK_SERVICE_PUBLIC_MODE":"1"}):
+            with self.assertRaises(RuntimeError): svc.create_server(self.db)
+        source=Path(svc.__file__).read_text()
+        for forbidden in ("subprocess","os.system","Popen","run_command","opencode"):
+            self.assertNotIn(forbidden,source)
+    def test_process_restart_persists_and_terminalizes_abandoned(self):
+        status,created=self.req("/tasks","alice-token",{"title":"persist"}); self.assertEqual(status,201)
+        self.server.shutdown(); self.server.server_close()
+        proc=subprocess.Popen([sys.executable,"-B",str(Path(svc.__file__)),str(self.db),"0"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+        try:
+            port=int(proc.stdout.readline()); self.base=f"http://127.0.0.1:{port}"
+            status,row=self.req(f"/tasks/{created['id']}","alice-token")
+            self.assertEqual(status,200); self.assertEqual(row["status"],"failed")
+        finally:
+            proc.terminate(); proc.wait(timeout=5)
