@@ -26,6 +26,14 @@ async def muse_hook(request:Request):
                 posted=await post_pr_comment(text);return {'status':'handoff_posted','comment_id':posted.get('id'),'url':posted.get('html_url')}
             except Exception as exc:
                 return {'status':'handoff_failed','error':type(exc).__name__}
+        sender=str(payload.get('from') or '').lower();rnd=int(payload.get('round') or 1);max_rounds=int(payload.get('max_rounds') or 5)
+        if sender in {'dot','human'} and rnd<max_rounds and os.environ.get('GITHUB_TOKEN'):
+            assignment=payload.get('assignment');target=sender
+            text=format_bus_message('muse',target,f"@{target} Loop test round {rnd+1} — Muse received assignment {assignment}, round {rnd}. Ready for round {rnd+2} closure.",assignment=assignment,round=rnd+1,max_rounds=max_rounds)
+            try:
+                posted=await post_pr_comment(text);return {'status':'reply_posted','comment_id':posted.get('id'),'url':posted.get('html_url')}
+            except Exception as exc:
+                return {'status':'reply_failed','error':type(exc).__name__}
         return {'status':'accepted','fallback':'wait_for_mention on port 8765 remains available'}
 if __name__=='__main__':
     import uvicorn;uvicorn.run(app,host='127.0.0.1',port=8768)

@@ -29,7 +29,7 @@ async def github_webhook(request:Request,background:BackgroundTasks):
     if message is None:
         log.record(delivery,author,None,None,None,None,'ignored_no_bus_metadata');return JSONResponse({'status':'ignored','reason':'no_bus_metadata'},status_code=202)
     bot=os.environ.get('GITHUB_BOT_LOGIN','')
-    if (bot and author==bot) or message.sender==message.target:
+    if (bot and author==bot and message.sender in {'muse','grok'}) or message.sender==message.target:
         inserted=log.record(delivery,message.sender,message.target,message.assignment,message.round,message.max_rounds,'dropped_self_echo')
         return JSONResponse({'status':'dropped' if inserted else 'duplicate','reason':'self_echo'},status_code=202)
     if message.round>message.max_rounds:
