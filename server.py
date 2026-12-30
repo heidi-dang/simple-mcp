@@ -35,6 +35,7 @@ import api_auth
 import mcp_mrtr
 import mcp_protocol
 import mcp_tasks_ext
+import presentation_certificate
 import projects
 import security
 import tasks
@@ -43,7 +44,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.context import Context
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from mcp_types import InputRequiredResult
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -719,6 +720,25 @@ def _info_path(target: Path, include_sha256: bool = False) -> dict[str, Any]:
         if not res.get("ok"):
             raise RuntimeError(res.get("error", "Stat failed"))
         return res
+
+
+@server.tool(
+    title="Presentation ambiguity certificate",
+    description="Pure bounded certificate: minimum-byte qualifier presentation separating a target class from supplied conflicting alternatives, with omission/ambiguity witnesses. No I/O or side effects.",
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False, idempotentHint=True),
+    structured_output=True,
+)
+def presentation_ambiguity_certificate(target_id: str, alternatives: list[dict[str, Any]]) -> CallToolResult:
+    result = presentation_certificate.tool_result({"target_id": target_id, "alternatives": alternatives})
+    return CallToolResult(
+        content=[TextContent(type="text", text=result["content"][0]["text"])],
+        structured_content=result["structuredContent"],
+        is_error=result["isError"],
+    )
+
+_presentation_tool = server._tool_manager._tools["presentation_ambiguity_certificate"]
+_presentation_tool.parameters = presentation_certificate.INPUT_SCHEMA
+_presentation_tool.fn_metadata.output_schema = presentation_certificate.OUTPUT_SCHEMA
 
 
 @server.tool(

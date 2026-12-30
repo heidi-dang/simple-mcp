@@ -21,28 +21,30 @@ def _cost(target_q:dict,qids)->int:
 def presentation_ambiguity_certificate(payload:dict[str,Any])->dict[str,Any]:
     if not isinstance(payload,dict): raise ValueError('payload must be object')
     if len(json.dumps(payload,ensure_ascii=False,separators=(',',':')).encode('utf-8'))>MAX_INPUT_BYTES:
-        raise ValueError('input too large')
+        raise ValueError('input_limit: input too large')
+    if set(payload)-{'target_id','alternatives'}: raise ValueError('unknown property')
     target_id=payload.get('target_id'); alternatives=payload.get('alternatives')
-    if not isinstance(target_id,str) or not _ID.match(target_id): raise ValueError('invalid target_id')
+    if not isinstance(target_id,str) or not _ID.fullmatch(target_id): raise ValueError('invalid target_id')
     if not isinstance(alternatives,list) or not (1<=len(alternatives)<=MAX_ALTERNATIVES):
-        raise ValueError('alternatives must be 1..64')
+        raise ValueError('input_limit: alternatives must be 1..64')
     seen=set(); target=None; all_q=set()
     for alt in alternatives:
         if not isinstance(alt,dict): raise ValueError('alternative must be object')
+        if set(alt)-{'id','class','qualifiers'}: raise ValueError('unknown alternative property')
         aid=alt.get('id'); cls=alt.get('class'); quals=alt.get('qualifiers')
-        if not isinstance(aid,str) or not _ID.match(aid): raise ValueError('invalid alternative id')
+        if not isinstance(aid,str) or not _ID.fullmatch(aid): raise ValueError('invalid alternative id')
         if aid in seen: raise ValueError('duplicate alternative id')
         seen.add(aid)
         if not isinstance(cls,str) or not cls or len(cls.encode('utf-8'))>256: raise ValueError('invalid class')
         if not isinstance(quals,dict): raise ValueError('qualifiers must be object')
         for q,v in quals.items():
-            if not isinstance(q,str) or not _QID.match(q): raise ValueError('invalid qualifier id')
+            if not isinstance(q,str) or not _QID.fullmatch(q): raise ValueError('invalid qualifier id')
             all_q.add(q)
             if v is not None and (not isinstance(v,str) or len(v.encode('utf-8'))>MAX_VALUE_BYTES):
                 raise ValueError('invalid qualifier value')
         if aid==target_id: target=alt
     if target is None: raise ValueError('target not found')
-    if len(all_q)>MAX_QUALIFIERS: raise ValueError('too many qualifiers')
+    if len(all_q)>MAX_QUALIFIERS: raise ValueError('input_limit: too many qualifiers')
     tq={q:v for q,v in target['qualifiers'].items() if v is not None}
     qids=sorted(tq)
     conflicting=[a for a in alternatives if a['class']!=target['class']]
@@ -71,3 +73,24 @@ def presentation_ambiguity_certificate(payload:dict[str,Any])->dict[str,Any]:
     return {'status':'separated','qualifiers':list(combo),'presentation':presentation,
             'presentation_bytes':pbytes,'baseline_bytes':baseline,'saved_bytes':baseline-pbytes,
             'omission_witnesses':witnesses,'scope':'supplied_alternatives_only'}
+
+
+INPUT_SCHEMA={"type":"object","additionalProperties":False,"required":["target_id","alternatives"],"properties":{"target_id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}$"},"alternatives":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","additionalProperties":False,"required":["id","class","qualifiers"],"properties":{"id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}$"},"class":{"type":"string","minLength":1,"maxLength":256},"qualifiers":{"type":"object","maxProperties":16,"propertyNames":{"pattern":"^[A-Za-z][A-Za-z0-9_-]{0,31}$"},"additionalProperties":{"type":["string","null"],"maxLength":256}}}}}}}
+_QID_SCHEMA={"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_-]{0,31}$"}
+_ID_SCHEMA={"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}$"}
+OUTPUT_SCHEMA={"oneOf":[
+ {"type":"object","additionalProperties":False,"required":["status","qualifiers","presentation","presentation_bytes","baseline_bytes","saved_bytes","omission_witnesses","scope"],"properties":{"status":{"const":"separated"},"qualifiers":{"type":"array","items":_QID_SCHEMA},"presentation":{"type":"string"},"presentation_bytes":{"type":"integer","minimum":0},"baseline_bytes":{"type":"integer","minimum":0},"saved_bytes":{"type":"integer","minimum":0},"omission_witnesses":{"type":"object","propertyNames":_QID_SCHEMA,"additionalProperties":_ID_SCHEMA},"scope":{"const":"supplied_alternatives_only"}}},
+ {"type":"object","additionalProperties":False,"required":["status","ambiguity_witness","qualifiers","presentation","scope"],"properties":{"status":{"const":"ambiguous"},"ambiguity_witness":_ID_SCHEMA,"qualifiers":{"type":"null"},"presentation":{"type":"null"},"scope":{"const":"supplied_alternatives_only"}}},
+ {"type":"object","additionalProperties":False,"required":["code","error"],"properties":{"code":{"enum":["invalid_input","input_limit"]},"error":{"type":"string"}}}]}
+
+def tool_result(payload):
+    try:
+        result=presentation_ambiguity_certificate(payload)
+        return {"content":[{"type":"text","text":json.dumps(result,ensure_ascii=False,separators=(',',':'))}],
+                "structuredContent":result,"isError":False}
+    except ValueError as exc:
+        msg=str(exc); code="input_limit" if msg.startswith("input_limit:") else "invalid_input"
+        reason=msg.split(":",1)[1].strip() if code=="input_limit" else msg
+        err={"code":code,"error":reason}
+        return {"content":[{"type":"text","text":json.dumps(err,separators=(',',':'))}],
+                "structuredContent":err,"isError":True}
