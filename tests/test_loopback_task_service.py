@@ -5,6 +5,7 @@ import loopback_task_service as svc
 
 class LoopbackTaskServiceTests(unittest.TestCase):
     def setUp(self):
+        os.environ["TASK_SERVICE_ENABLED"]="1"
         self.tmp=tempfile.TemporaryDirectory(); self.db=Path(self.tmp.name)/"grants.sqlite"
         conn=sqlite3.connect(self.db); conn.execute("CREATE TABLE grants(id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)")
         now=int(time.time())
@@ -41,7 +42,7 @@ class LoopbackTaskServiceTests(unittest.TestCase):
     def test_process_restart_persists_and_terminalizes_abandoned(self):
         status,created=self.req("/tasks","alice-token",{"title":"persist"}); self.assertEqual(status,201)
         self.server.shutdown(); self.server.server_close()
-        proc=subprocess.Popen([sys.executable,"-B",str(Path(svc.__file__)),str(self.db),"0"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+        proc=subprocess.Popen([sys.executable,"-B",str(Path(svc.__file__)),str(self.db),"0"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env={**os.environ,"TASK_SERVICE_ENABLED":"1"})
         try:
             port=int(proc.stdout.readline()); self.base=f"http://127.0.0.1:{port}"
             status,row=self.req(f"/tasks/{created['id']}","alice-token")
@@ -74,3 +75,59 @@ class LoopbackCycle2Tests(LoopbackTaskServiceTests):
         self.assertEqual(self.req(f"/tasks/{expiring['id']}","alice-token")[0],404)
         conn=sqlite3.connect(self.db); events={r[0] for r in conn.execute("SELECT event FROM audit")}; conn.close()
         self.assertTrue({"created","retrieved","updated","cancelled","denied"} <= events)
+
+
+class LoopbackFinalCycleTests(unittest.TestCase):
+    def setUp(self):
+        os.environ["TASK_SERVICE_ENABLED"]="1"
+        self.tmp=tempfile.TemporaryDirectory(); self.db=Path(self.tmp.name)/"grants.sqlite"
+        conn=sqlite3.connect(self.db); conn.execute("CREATE TABLE grants(id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)")
+        now=int(time.time())
+        for ident,token,expires,revoked in [("alice","alice-token",now+3600,0),("revoked","revoked-token",now+3600,1),("expired","expired-token",now-1,0)]:
+            conn.execute("INSERT INTO grants VALUES(?,?,?,?)",(ident,hashlib.sha256(token.encode()).hexdigest(),expires,revoked))
+        conn.commit(); conn.close()
+        self.server=svc.create_server(self.db); self.thread=threading.Thread(target=self.server.serve_forever,daemon=True); self.thread.start(); self.base=f"http://127.0.0.1:{self.server.server_address[1]}"
+    def tearDown(self): self.server.shutdown(); self.server.server_close(); self.tmp.cleanup()
+    def req(self,path,token=None,data=None):
+        headers={"Content-Type":"application/json"}
+        if token: headers["Authorization"]=f"Bearer {token}"
+        request=urllib.request.Request(self.base+path,data=json.dumps(data).encode() if data is not None else None,headers=headers,method="POST" if data is not None else "GET")
+        try:
+            with urllib.request.urlopen(request,timeout=5) as r: return r.status,json.loads(r.read())
+        except urllib.error.HTTPError as e: return e.code,json.loads(e.read())
+    def test_operation_wide_denial_terminal_and_bounds(self):
+        status,created=self.req("/tasks","alice-token",{"title":"benign"}); self.assertEqual(status,201)
+        ops=[("/tasks",{"title":"x"}),(f"/tasks/{created['id']}",None),(f"/tasks/{created['id']}/update",{"title":"x"}),(f"/tasks/{created['id']}/cancel",{}),(f"/tasks/{created['id']}/complete",{})]
+        for token in ("revoked-token","expired-token",None):
+            for path,data in ops: self.assertEqual(self.req(path,token,data)[0],401)
+        # Expired record denied on every applicable operation.
+        conn=sqlite3.connect(self.db); conn.execute("UPDATE tasks SET expires=? WHERE id=?",(int(time.time())-1,created["id"])); conn.commit(); conn.close()
+        for path,data in ops[1:]: self.assertEqual(self.req(path,"alice-token",data)[0],404)
+        # Retained cap and bounded rate accumulation.
+        with mock.patch.object(svc,"MAX_RECORDS",1):
+            self.assertEqual(self.req("/tasks","alice-token",{"title":"cap"})[0],429)
+        self.server.service.rates["alice"]=[time.time()]*1000
+        self.assertEqual(self.req("/tasks","alice-token",{"title":"rate"})[0],401)
+        self.assertLessEqual(len(self.server.service.rates["alice"]),1000)
+        self.server.service.rates["alice"]=[]
+        # Terminal retrieval.
+        status,done=self.req("/tasks","alice-token",{"title":"done"}); self.assertEqual(status,201)
+        self.req(f"/tasks/{done['id']}/complete","alice-token",{})
+        self.assertEqual(self.req(f"/tasks/{done['id']}","alice-token")[1]["status"],"completed")
+    def test_default_disabled_public_denial_and_abrupt_restart_cleanup(self):
+        with mock.patch.dict(os.environ,{},clear=True):
+            with self.assertRaises(RuntimeError): svc.create_server(self.db)
+        with mock.patch.dict(os.environ,{"TASK_SERVICE_ENABLED":"1","TASK_SERVICE_PUBLIC_MODE":"1"}):
+            with self.assertRaises(RuntimeError): svc.create_server(self.db)
+        status,abandoned=self.req("/tasks","alice-token",{"title":"abandoned"}); self.assertEqual(status,201)
+        status,expired=self.req("/tasks","alice-token",{"title":"expired"}); self.assertEqual(status,201)
+        conn=sqlite3.connect(self.db); conn.execute("UPDATE tasks SET expires=? WHERE id=?",(int(time.time())-1,expired["id"])); conn.commit(); conn.close()
+        self.server.shutdown(); self.server.server_close()
+        proc=subprocess.Popen([sys.executable,"-B",str(Path(svc.__file__)),str(self.db),"0"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env={**os.environ,"TASK_SERVICE_ENABLED":"1"})
+        try:
+            self.base=f"http://127.0.0.1:{int(proc.stdout.readline())}"
+            self.assertEqual(self.req(f"/tasks/{abandoned['id']}","alice-token")[1]["status"],"failed")
+            self.assertEqual(self.req(f"/tasks/{expired['id']}","alice-token")[0],404)
+            proc.kill(); proc.wait(timeout=5)
+        finally:
+            if proc.poll() is None: proc.kill(); proc.wait(timeout=5)

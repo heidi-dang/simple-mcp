@@ -9,8 +9,8 @@ MAX_BODY=4096; MAX_TITLE=128; MAX_RECORDS=50; MAX_ACTIVE=5; MAX_RATE=60; TTL_SEC
 
 class Service:
     def __init__(self, db_path):
-        if os.environ.get("TASK_SERVICE_PUBLIC_MODE")=="1":
-            raise RuntimeError("public mode denied")
+        if os.environ.get("TASK_SERVICE_PUBLIC_MODE")=="1" or os.environ.get("TASK_SERVICE_ENABLED")!="1":
+            raise RuntimeError("task service disabled by default")
         self.db_path=Path(db_path); self.rates={}; self.lock=threading.Lock()
         db=self.db(); db.executescript("""
         CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
@@ -71,15 +71,15 @@ def create_server(db_path,port=0):
                 try: title=json.loads(raw or b"{}").get("title","")
                 except Exception: return self.send_json(400,{"ok":False})
                 if not isinstance(title,str) or not title or len(title)>MAX_TITLE: return self.send_json(400,{"ok":False})
-                task_id=path.split("/")[2]; db=service.db(); cur=db.execute("UPDATE tasks SET title=? WHERE id=? AND owner=? AND status='working'",(title,task_id,caller)); db.commit(); changed=cur.rowcount; db.close()
+                task_id=path.split("/")[2]; db=service.db(); cur=db.execute("UPDATE tasks SET title=? WHERE id=? AND owner=? AND status='working' AND expires>?",(title,task_id,caller,int(time.time()))); db.commit(); changed=cur.rowcount; db.close()
                 if not changed: service.audit("denied",caller,task_id); return self.send_json(404,{"ok":False})
                 service.audit("updated",caller,task_id); return self.send_json(200,{"id":task_id,"title":title,"status":"working"})
             if path.startswith("/tasks/") and path.endswith("/cancel"):
-                task_id=path.split("/")[2]; db=service.db(); cur=db.execute("UPDATE tasks SET status='cancelled' WHERE id=? AND owner=? AND status='working'",(task_id,caller)); db.commit(); changed=cur.rowcount; db.close()
+                task_id=path.split("/")[2]; db=service.db(); cur=db.execute("UPDATE tasks SET status='cancelled' WHERE id=? AND owner=? AND status='working' AND expires>?",(task_id,caller,int(time.time()))); db.commit(); changed=cur.rowcount; db.close()
                 if not changed: service.audit("denied",caller,task_id); return self.send_json(404,{"ok":False})
                 service.audit("cancelled",caller,task_id); return self.send_json(200,{"id":task_id,"status":"cancelled"})
             if path.startswith("/tasks/") and path.endswith("/complete"):
-                task_id=path.split("/")[2]; db=service.db(); cur=db.execute("UPDATE tasks SET status='completed' WHERE id=? AND owner=? AND status='working'",(task_id,caller)); db.commit(); changed=cur.rowcount; db.close()
+                task_id=path.split("/")[2]; db=service.db(); cur=db.execute("UPDATE tasks SET status='completed' WHERE id=? AND owner=? AND status='working' AND expires>?",(task_id,caller,int(time.time()))); db.commit(); changed=cur.rowcount; db.close()
                 if not changed: return self.send_json(404,{"ok":False})
                 service.audit("terminal",caller,task_id); return self.send_json(200,{"id":task_id,"status":"completed"})
             return self.send_json(404,{"ok":False})

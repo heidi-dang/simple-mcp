@@ -10,3 +10,13 @@
 - Restart outcome: disposable service process restart persisted metadata, terminalized abandoned working record as failed, and expired records are cleaned/denied.
 - Audit: redacted created/retrieved/updated/cancelled/terminal/denied events; no tokens or real payloads in receipt.
 - Scope: non-executing REST harness only. Actual MCP protocol/execution integration is NO-GO/unqualified. No live services, tunnel, credentials, deployment, or privileged execution.
+
+## Final cycle receipt
+
+- Source declarations: 139 unique `def test_` declarations across `tests/test_*.py`.
+- Collected executions: 145. Difference: 6 inherited repetitions from subclassed loopback test classes.
+- Loopback command result: collected 9, passed 9, skipped 0, failed 0, exit status 0.
+- Full command result: collected 145, passed 145, skipped 0, failed 0, exit status 0.
+- Sanitized runner stdout tail: `Ran 145 tests` / `OK`.
+- HTTP/restart evidence: operation-wide revoked/expired grant denial, expired-record denial, retained-record cap, bounded rate accumulation, terminal retrieval, default-disabled startup, public-mode denial, abrupt disposable-process restart cleanup of expired/abandoned metadata, redacted audit.
+- Remaining loophole: this is a non-executing REST harness only; actual MCP protocol/execution, production identity, worker containment and deployment provenance remain unqualified/no-go.
