@@ -310,6 +310,8 @@ for spec in \
   "projects.py:0644" \
   "rootfs.py:0755" \
   "github_oauth.py:0644" \
+  "remote_dev.py:0644" \
+  "remote_server.py:0755" \
   "mcpctl:0755" \
   "check-tunnel-env:0755" \
   "cloudflared-run:0755" \
@@ -329,6 +331,7 @@ ln -sf "$INSTALL_DIR/mcpctl" "$BIN_DIR/mcpctl" || die "failed to link mcpctl"
 
 "$VENV_DIR/bin/python" -m py_compile \
   "$INSTALL_DIR/server.py" "$INSTALL_DIR/security.py" "$INSTALL_DIR/github_oauth.py" \
+  "$INSTALL_DIR/remote_dev.py" "$INSTALL_DIR/remote_server.py" \
   "$INSTALL_DIR/tasks.py" "$INSTALL_DIR/terminals.py" "$INSTALL_DIR/projects.py" \
   "$INSTALL_DIR/rootfs.py" "$INSTALL_DIR/mcpctl" "$INSTALL_DIR/check-tunnel-env" \
   "$INSTALL_DIR/test_tools.py" \

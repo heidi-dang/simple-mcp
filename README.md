@@ -17,6 +17,38 @@ machine — or expose it remotely through an OpenAI Secure MCP Tunnel.
 
 ---
 
+## Authenticated remote coding (development candidate)
+
+`remote_server.py` is a **separate** OAuth-protected MCP server providing direct source
+file creation, editing, directory management, development command execution, builds,
+tests, dependency installation and scoped Git operations. It does not replace or
+weaken the existing unrestricted local server.
+
+Remote access is **disabled until configured**. Its standalone service listens on
+`127.0.0.1:8766` (change with `remote_dev_port` in `config.json`) and requires a
+working `auth.json` GitHub OAuth configuration. Set exact dedicated project roots in
+`~/.config/local-mcp/config.json`:
+
+```json
+{
+  "remote_dev_roots": ["/home/your-user/Workspace/approved-project"],
+  "remote_dev_port": 8766
+}
+```
+
+Start the dedicated unit after GitHub OAuth is configured, and map the Cloudflare
+Tunnel to `http://127.0.0.1:8766`, **not** the unrestricted local port `8765`.
+Use the public hostname in `auth.json.public_url` (and set its GitHub OAuth callback
+accordingly). Without OAuth or an explicit root allowlist, the remote service refuses
+to start. The local service can remain on `8765` and retain its established clients.
+
+**Security limitation:** remote shell/Git execution uses Bubblewrap with only the
+approved project mounted for writing and the system runtime read-only. It refuses
+to run if the host does not permit Bubblewrap namespaces; this host currently
+rejects Bubblewrap namespace creation. Direct file create/edit remains available.
+Before enabling public access, verify OS isolation, per-project ownership, OAuth
+and actual authenticated MCP tool calls. Never tunnel the unrestricted local port.
+
 ## Latest update
 
 - **Cloudflare public endpoint + GitHub OAuth**: optional `cloudflared` systemd unit (`--cloudflare`),
