@@ -21,6 +21,7 @@ import security
 
 SERVICES = ("local-mcp-cloudflare.service", "local-mcp-tunnel.service", "local-mcp.service")
 TUNNEL_ENV = security.HOME / ".config" / "local-mcp" / "tunnel.env"
+TUNNEL_AUTH_ENV = security.HOME / ".config" / "local-mcp" / "tunnel-auth.env"
 TUNNEL_READY = security.STATE / "tunnel-ready"
 CLOUDFLARE_ENV = security.HOME / ".config" / "local-mcp" / "cloudflare.env"
 CLOUDFLARE_READY = security.STATE / "cloudflare-ready"
@@ -76,6 +77,7 @@ def cmd_status() -> int:
     for svc in SERVICES:
         print(f"{svc}: {systemctl('is-active', svc)} (enabled: {systemctl('is-enabled', svc)})")
     print(f"OpenAI tunnel credentials: {'configured' if TUNNEL_READY.exists() else 'NOT CONFIGURED (run mcpctl configure-tunnel)'}")
+    print(f"OpenAI tunnel auth header: {'configured' if TUNNEL_AUTH_ENV.exists() else 'not set'}")
     if CLOUDFLARE_READY.exists():
         mode = "token" if "CLOUDFLARE_TUNNEL_TOKEN=" in (
             CLOUDFLARE_ENV.read_text(encoding="utf-8", errors="replace") if CLOUDFLARE_ENV.exists() else ""
@@ -264,8 +266,20 @@ def cmd_configure_api_key() -> int:
     _atomic_private_write(AUTH_CONFIG, json.dumps(auth, indent=2, sort_keys=True) + "\n")
     _atomic_private_write(API_KEY_READY, "configured\n")
     security.audit("mcpctl", {"action": "configure-api-key", "name": name}, "operator", "ok")
+    # Keep the OpenAI tunnel able to reach the now-protected local MCP endpoint.
+    # tunnel-client reads these as static outbound MCP headers.
+    header = f"Authorization: Bearer {token}"
+    tunnel_auth = (
+        "# OpenAI tunnel auth header for Simple MCP (mode 600)\n"
+        f'MCP_EXTRA_HEADERS="{header}"\n'
+        f'MCP_DISCOVERY_EXTRA_HEADERS="{header}"\n'
+    )
+    _atomic_private_write(TUNNEL_AUTH_ENV, tunnel_auth)
     print("API key configuration saved (SHA-256 hash only, mode 600). Restarting MCP server...")
     print(systemctl("restart", "local-mcp.service"))
+    if TUNNEL_READY.exists() and systemctl("is-enabled", "local-mcp-tunnel.service") == "enabled":
+        print("Updated OpenAI tunnel auth header; restarting OpenAI tunnel...")
+        print(systemctl("restart", "local-mcp-tunnel.service"))
     print()
     if generated:
         print("Generated API key (shown once; store it now):")
@@ -279,11 +293,12 @@ def cmd_configure_api_key() -> int:
 def cmd_clear_api_keys() -> int:
     AUTH_CONFIG.unlink(missing_ok=True)
     API_KEY_READY.unlink(missing_ok=True)
+    TUNNEL_AUTH_ENV.unlink(missing_ok=True)
     LEGACY_OAUTH_STATE.unlink(missing_ok=True)
-    systemctl("stop", "local-mcp-cloudflare.service")
+    systemctl("stop", "local-mcp-cloudflare.service", "local-mcp-tunnel.service")
     security.audit("mcpctl", {"action": "clear-api-keys"}, "operator", "ok")
     print(
-        "API key auth configuration removed; Cloudflare tunnel stopped. "
+        "API key auth configuration removed; Cloudflare and OpenAI tunnels stopped. "
         "Restarting MCP server (auth disabled, localhost-only)..."
     )
     print(systemctl("restart", "local-mcp.service"))
@@ -300,8 +315,8 @@ Usage:
   mcpctl audit [N]              Show last N audit log entries
   mcpctl configure-tunnel       Enter OpenAI tunnel_id + restricted runtime key locally (hidden input)
   mcpctl clear-tunnel           Remove stored OpenAI tunnel credentials
-  mcpctl configure-api-key      Add/replace a static Bearer API key (generates one or uses MCP_API_KEY)
-  mcpctl clear-api-keys         Remove all API keys, stop Cloudflare tunnel, restart server
+  mcpctl configure-api-key      Add/replace a static Bearer API key for MCP + OpenAI tunnel
+  mcpctl clear-api-keys         Remove all API keys, stop Cloudflare + OpenAI tunnels, restart server
   mcpctl configure-cloudflare   Save Cloudflare tunnel token or select ~/.cloudflared/config.yml
   mcpctl clear-cloudflare       Remove Cloudflare tunnel credentials and stop the tunnel
 """

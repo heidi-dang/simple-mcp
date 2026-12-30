@@ -88,6 +88,7 @@ Environment overrides: `SIMPLE_MCP_INSTALL_DIR`, `SIMPLE_MCP_REPO_URL`,
 | Optional tunnel service | `~/.config/systemd/user/local-mcp-tunnel.service` |
 | Optional Cloudflare tunnel service | `~/.config/systemd/user/local-mcp-cloudflare.service` |
 | Cloudflare tunnel credentials (token or local config selection) | `~/.config/local-mcp/cloudflare.env` |
+| OpenAI tunnel auth header for the locally protected MCP endpoint | `~/.config/local-mcp/tunnel-auth.env` |
 | Static Bearer/API key auth configuration (SHA-256 hashes) | `~/.config/local-mcp/auth.json` |
 | Operator CLI | `~/.local/bin/mcpctl` → `~/.local/share/local-mcp/mcpctl` |
 | Install-location marker | `~/.local/state/local-mcp/install-dir` |
@@ -220,6 +221,12 @@ mcpctl status
 
 Tunnel credentials are stored locally at `~/.config/local-mcp/tunnel.env` (mode `600`) and never
 leave the machine except as required by `tunnel-client`.
+
+The OpenAI tunnel can run at the same time as the Cloudflare tunnel. When static API-key auth is
+configured, `mcpctl configure-api-key` also writes `~/.config/local-mcp/tunnel-auth.env` (mode `600`)
+with `MCP_EXTRA_HEADERS` / `MCP_DISCOVERY_EXTRA_HEADERS`, so `tunnel-client` sends the Bearer key
+on its outbound requests to the local MCP endpoint. Re-running `mcpctl configure-api-key` rotates
+that header and restarts an enabled OpenAI tunnel; `mcpctl clear-api-keys` stops both tunnels.
 
 ### Cloudflare Tunnel + static Bearer/API key (public endpoint, optional)
 
@@ -440,8 +447,8 @@ mcpctl configure-tunnel        # save OpenAI tunnel ID + restricted runtime key 
 mcpctl clear-tunnel            # remove stored OpenAI tunnel credentials
 mcpctl configure-cloudflare    # save Cloudflare tunnel token or select ~/.cloudflared/config.yml
 mcpctl clear-cloudflare        # remove Cloudflare credentials and stop the tunnel
-mcpctl configure-api-key       # add/replace a static Bearer API key (hash stored, key shown once)
-mcpctl clear-api-keys          # remove all API keys, stop Cloudflare tunnel, restart server
+mcpctl configure-api-key       # add/replace a static Bearer API key (hash stored, key shown once; syncs OpenAI tunnel header)
+mcpctl clear-api-keys          # remove all API keys, stop Cloudflare/OpenAI tunnels, restart server
 ```
 
 Useful systemd commands:
@@ -521,8 +528,9 @@ Simple MCP is designed for a **trusted single-user developer machine**. By desig
   no OAuth flow, login page, or user allowlist: anyone with a key gets full access. `/healthz`
   remains public and reports only service/version/auth mode. The Cloudflare tunnel unit stays
   inactive unless both an API key and Cloudflare credentials are configured.
-- **Credentials are local secrets.** `auth.json`, `cloudflare.env`, and `tunnel.env` are written mode
-  `600`; API keys are stored only as SHA-256 hashes.
+- **Credentials are local secrets.** `auth.json`, `cloudflare.env`, `tunnel.env`, and
+  `tunnel-auth.env` are written mode `600`; API keys in `auth.json` are stored only as SHA-256 hashes
+  (the OpenAI tunnel header file necessarily contains the key so `tunnel-client` can send it).
 
 If you expose this server through a tunnel, anyone who has a configured API key can run commands as
 your user and escalate with passwordless sudo. Treat the key like a root password, keep it out of

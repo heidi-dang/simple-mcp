@@ -8,6 +8,7 @@ ConditionPathExists=%h/.local/state/local-mcp/tunnel-ready
 [Service]
 Type=simple
 EnvironmentFile=%h/.config/local-mcp/tunnel.env
+EnvironmentFile=-%h/.config/local-mcp/tunnel-auth.env
 ExecStartPre=%h/.local/share/local-mcp/check-tunnel-env
 ExecStart=%h/.local/bin/tunnel-client run \
   --control-plane.api-key env:CONTROL_PLANE_API_KEY \
