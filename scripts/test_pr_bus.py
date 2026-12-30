@@ -2,7 +2,7 @@ from __future__ import annotations
 import hashlib,hmac,json,os,sys,tempfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-os.environ['GITHUB_WEBHOOK_SECRET']='test-secret';os.environ['GITHUB_BOT_LOGIN']='muse-bot'
+os.environ['GITHUB_WEBHOOK_SECRET']='test-secret';os.environ.pop('GITHUB_BOT_LOGIN',None)
 with tempfile.TemporaryDirectory() as td:
     os.environ['BUS_EVENTS_DB']=str(Path(td)/'bus_events.sqlite')
     from fastapi.testclient import TestClient
@@ -22,7 +22,9 @@ with tempfile.TemporaryDirectory() as td:
     assert len(dispatched)==1
     r=send(msg,valid=False);assert r.status_code==401,r.text
     r=send(msg);assert r.status_code==202 and r.json()['status']=='duplicate',r.text
-    r=send(format_bus_message('muse','muse','echo',1,1),delivery='d2',author='muse-bot');assert r.json()['reason']=='self_echo',r.text
+    r=send(msg,delivery='d4',author='heidi-dang');assert r.status_code==202 and r.json()=={'status':'duplicate','reason':'duplicate_round'},r.text
+    r=send(format_bus_message('muse','dot','echo',2,2),delivery='d2',author='heidi-dang');assert r.json()['reason']=='self_echo',r.text
+    r=send(format_bus_message('grok','human','echo',3,2),delivery='d5',author='heidi-dang');assert r.json()['reason']=='self_echo',r.text
     r=send(format_bus_message('dot','muse','too far',1,6,5),delivery='d3');assert r.json()['reason']=='round_cutoff',r.text
     assert len(dispatched)==1
-print('PR bus tests passed: valid HMAC, invalid HMAC 401, duplicate drop, self-echo drop, round=6 cutoff')
+print('PR bus tests passed: valid HMAC, invalid HMAC 401, duplicate delivery/round drop, self-echo drop, round=6 cutoff')
