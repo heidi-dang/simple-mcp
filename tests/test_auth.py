@@ -253,7 +253,7 @@ class StaticBearerIntegrationTests(unittest.TestCase):
                         self.assertEqual(init.server_info.name, "local-dev-mcp")
                         self.assertRegex(init.server_info.version, r"^\d+\.\d+\.\d+$")
                         tools = await session.list_tools()
-                        self.assertEqual(len(tools.tools), 32)
+                        self.assertEqual(len(tools.tools), 33)
                         res = await session.call_tool("system_info", {})
                         self.assertFalse(res.is_error)
                         payload = json.loads(res.content[0].text)

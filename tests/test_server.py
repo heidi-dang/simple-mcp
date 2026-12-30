@@ -34,6 +34,7 @@ EXPECTED_TOOLS = {
     "wait_for_mention", "post_reply", "get_assignment_status",
     # MCP 2026-07-28 multi round-trip requests (elicitation/roots via inputRequests).
     "ask_user",
+    "submit_review",
 }
 
 DISCOVER_ENVELOPE = {
@@ -176,7 +177,7 @@ class ServerIntegrationTests(unittest.TestCase):
                         tools = await session.list_tools()
                         names = {t.name for t in tools.tools}
                         self.assertEqual(names, EXPECTED_TOOLS)
-                        self.assertEqual(len(names), 32)
+                        self.assertEqual(len(names), 33)
                         res = await session.call_tool("system_info", {})
                         self.assertFalse(res.is_error)
                         payload = json.loads(res.content[0].text)
@@ -226,7 +227,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(code, 200, body)
         tools = body["result"]["tools"]
         self.assertEqual({t["name"] for t in tools}, EXPECTED_TOOLS)
-        self.assertEqual(len(tools), 32)
+        self.assertEqual(len(tools), 33)
 
         call_payload = {
             "jsonrpc": "2.0",

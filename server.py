@@ -2520,6 +2520,150 @@ def ask_user(
     except Exception as exc:
         return _error("ask_user", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
+
+# --- submit_review: chief (Dot) review of a reported AI Workflow Chat assignment ---
+_SR_DECISIONS = ("reviewed", "needs_changes")
+_SR_DEFAULT_NOTE = "Reviewed by the chief via submit_review."
+_SR_CHIEF_SENTINEL = object()  # internal marker; never accepted from a caller
+
+
+class _SrChiefByRole:
+    """Participants proxy that lets Workflow.review act as the active chief without the chief's token.
+
+    The chief participant token is stored only as a hash, so it cannot be recovered. The caller has
+    already been bound to the chief by transport (local / OpenAI tunnel = Dot). Every other
+    Participants method is delegated unchanged, and Workflow.review still performs all checks and writes.
+    """
+
+    def __init__(self, participants: Any) -> None:
+        self._p = participants
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._p, name)
+
+    def _chief(self, token: Any) -> Any:
+        if token is not _SR_CHIEF_SENTINEL:
+            return self._p._chief(token)
+        chiefs = [r for r in self._p.roster() if r["active"] and r["role"] == "chief_developer"]
+        if len(chiefs) != 1:
+            raise PermissionError("No active Chief Developer")
+        return chiefs[0]
+
+
+def _sr_latest_review(wf: Any, assignment_id: int) -> dict[str, Any] | None:
+    prefix = f"Review of assignment #{assignment_id} · "
+    rows = wf.db.execute(
+        "SELECT id, text, author, created FROM messages WHERE substr(text, 1, ?) = ? ORDER BY id DESC",
+        (len(prefix), prefix),
+    ).fetchall()
+    for c in rows:
+        head = (c["text"] or "").split("\n", 1)[0]
+        decision = head[len(prefix):].strip()
+        if decision in ("reviewed", "needs changes") and (c["author"] or "").startswith("AI · "):
+            return {"message_id": int(c["id"]), "decision": decision.replace(" ", "_"), "author": c["author"]}
+    return None
+
+
+@server.tool(
+    title="Submit chief review",
+    description=(
+        "Chief-only: record a review of a reported AI Workflow Chat assignment through the workflow app's own "
+        "Workflow.review path, which posts 'Review of assignment #<id> · <decision>' as 'AI · <chief>' and moves "
+        "the assignment from 'reported' to 'reviewed' or 'needs_changes' (needs_changes lets the assignee report "
+        "again). Restricted to the chief: the caller is identified by transport exactly like post_reply, and only "
+        "calls that arrive locally or through the OpenAI Secure MCP Tunnel (no Cloudflare headers) are accepted as "
+        "Dot, the chief. Calls through the public Cloudflare hostname are treated as grok and rejected. "
+        "decision must be 'reviewed' or 'needs_changes'. note is optional (default text is used when omitted), "
+        "at most 4096 bytes, no control characters other than newline/tab. Idempotent: repeating the same decision "
+        "on an assignment already in that state returns the earlier review without writing. Any other "
+        "non-'reported' status is refused. Returns "
+        '{"assignment_id","task_id","decision","status","review_id","reviewer","duplicate"}.'
+    ),
+    annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=False),
+)
+def submit_review(
+    assignment_id: int,
+    decision: str,
+    note: str | None = None,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    args = {"assignment_id": assignment_id, "decision": decision}
+    try:
+        security.check_emergency_stop()
+        label = _pr_transport_author(ctx)
+        if label is None:
+            return _error("submit_review", args, "cannot determine caller transport", t0=t0)
+        if label != "Dot":
+            return _error(
+                "submit_review", args,
+                "submit_review is restricted to the chief (Dot); this call arrived through Cloudflare and is treated as grok",
+                t0=t0,
+            )
+        if isinstance(assignment_id, bool) or not isinstance(assignment_id, int) or not 1 <= assignment_id <= 2**53 - 1:
+            return _error("submit_review", args, "assignment_id must be a positive integer", t0=t0)
+        if not isinstance(decision, str) or decision not in _SR_DECISIONS:
+            return _error("submit_review", args, "decision must be 'reviewed' or 'needs_changes'", t0=t0)
+        if note is None:
+            comment = _SR_DEFAULT_NOTE
+        elif not isinstance(note, str) or not note.strip():
+            return _error("submit_review", args, "note must be a non-empty string when given", t0=t0)
+        else:
+            comment = note.strip()
+
+        with _PR_LOCK:
+            wf = _pr_workflow()
+            if not _PR_STATE["valid_text"](comment):
+                return _error("submit_review", args, "note must be at most 4096 bytes with no control characters other than newline/tab", t0=t0)
+            row = wf.db.execute(
+                "SELECT id, work_id, status FROM work_assignments WHERE id=?", (assignment_id,)
+            ).fetchone()
+            if row is None:
+                return _error("submit_review", args, f"assignment {assignment_id} not found", t0=t0)
+            status = row["status"]
+            task_id = int(row["work_id"])
+            if status != "reported":
+                latest = _sr_latest_review(wf, assignment_id)
+                if status == decision and latest is not None and latest["decision"] == decision:
+                    return _ok("submit_review", args, {
+                        "assignment_id": assignment_id, "task_id": task_id, "decision": decision,
+                        "status": status, "review_id": latest["message_id"], "reviewer": latest["author"],
+                        "duplicate": True,
+                    }, t0)
+                return _error(
+                    "submit_review", args,
+                    f"assignment {assignment_id} is '{status}', not 'reported'; only reported assignments can be reviewed",
+                    t0=t0,
+                )
+            before = int(wf.db.execute("SELECT COALESCE(MAX(id),0) FROM messages").fetchone()[0])
+            proxy_wf = wf
+            original_p = wf.p
+            try:
+                proxy_wf.p = _SrChiefByRole(original_p)
+                ok = proxy_wf.review(_SR_CHIEF_SENTINEL, assignment_id, decision, comment)
+            finally:
+                proxy_wf.p = original_p
+            if ok is not True:
+                current = wf.db.execute("SELECT status FROM work_assignments WHERE id=?", (assignment_id,)).fetchone()
+                return _error(
+                    "submit_review", args,
+                    f"review not recorded; assignment {assignment_id} is '{current['status'] if current else 'missing'}'",
+                    t0=t0,
+                )
+            new = wf.db.execute("SELECT status FROM work_assignments WHERE id=?", (assignment_id,)).fetchone()
+            msg = wf.db.execute(
+                "SELECT id, author FROM messages WHERE id>? AND substr(text,1,?)=? ORDER BY id DESC LIMIT 1",
+                (before, len(f"Review of assignment #{assignment_id} · "), f"Review of assignment #{assignment_id} · "),
+            ).fetchone()
+        return _ok("submit_review", args, {
+            "assignment_id": assignment_id, "task_id": task_id, "decision": decision,
+            "status": new["status"], "review_id": int(msg["id"]) if msg else None,
+            "reviewer": msg["author"] if msg else None, "duplicate": False,
+        }, t0)
+    except Exception as exc:
+        return _error("submit_review", args, f"{type(exc).__name__}: {exc}", t0=t0)
+
+
 def main() -> None:
     import uvicorn
 
