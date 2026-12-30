@@ -120,7 +120,10 @@ def _not_found(detail: str = "Task not found") -> MCPError:
 
 def extension_enabled(env: Mapping[str, str] | None = None) -> bool:
     """Public task extension is disabled unless explicitly enabled."""
-    return (os.environ if env is None else env).get(EXTENSION_ENABLED_ENV) == "1"
+    values = os.environ if env is None else env
+    if values.get("MCP_TASKS_PUBLIC_MODE") == "1":
+        return False
+    return values.get(EXTENSION_ENABLED_ENV) == "1"
 
 
 def _validate_identity(principal: str | None, identity: Mapping[str, Any] | None = None) -> str:
@@ -193,6 +196,7 @@ class TaskStore:
         self._lock = threading.RLock()
         self._records: dict[str, dict[str, Any]] | None = None
         self._requests: dict[str, list[float]] = {}
+        self._reservations: dict[str, int] = {}
         self.audit_path = self.path.with_name("ext_tasks_audit.jsonl")
 
     def _load_locked(self) -> dict[str, dict[str, Any]]:
@@ -257,12 +261,19 @@ class TaskStore:
             records = [r for r in self._load_locked().values() if r.get("principal") == principal]
             if len(records) >= MAX_RECORDS_PER_CALLER:
                 raise _not_found("Per-caller record limit exceeded")
-            if sum(1 for r in records if not r.get("final")) >= MAX_ACTIVE_PER_CALLER:
+            active = sum(1 for r in records if not r.get("final")) + self._reservations.get(principal, 0)
+            if active >= MAX_ACTIVE_PER_CALLER:
                 raise _not_found("Per-caller active concurrency limit exceeded")
+            self._reservations[principal] = self._reservations.get(principal, 0) + 1
         return principal
+
+    def release_reservation(self, principal: str) -> None:
+        with self._lock:
+            self._reservations[principal] = max(0, self._reservations.get(principal, 0) - 1)
 
     def create(self, *, tool: str, registry_id: str, principal: str | None, identity: Mapping[str, Any] | None = None) -> dict[str, Any]:
         principal = _validate_identity(principal, identity)
+        self.release_reservation(principal)
         now = time.time()
         with self._lock:
             self._prune_locked(now)
@@ -413,7 +424,15 @@ class TasksExtension(Extension):
         ]
 
     def _identity(self, principal: str | None) -> Mapping[str, Any] | None:
-        return self.identity_provider(principal) if self.identity_provider else None
+        if not self.identity_provider:
+            return None
+        try:
+            identity = self.identity_provider(principal)
+        except Exception:
+            raise _not_found("Authenticated caller required") from None
+        if not identity or identity.get("principal") != principal:
+            raise _not_found("Authenticated caller required")
+        return identity
 
     def _authorized(self, ctx: Any, task_id: str) -> dict[str, Any]:
         require_client_extension(ctx, EXTENSION_ID)  # -32021 for non-declaring clients
@@ -458,10 +477,15 @@ class TasksExtension(Extension):
         try:
             started = await self._call_tool(params.name, arguments)
         except ToolError:
+            self.store.release_reservation(principal)
             return await call_next(ctx)  # Argument errors: report exactly as the synchronous call does.
+        except BaseException:
+            self.store.release_reservation(principal)
+            raise
         structured = getattr(started, "structured_content", None)
         registry_id = structured.get("task_id") if isinstance(structured, dict) and structured.get("ok") is True else None
         if not isinstance(registry_id, str) or not tasks.TASK_ID_RE.match(registry_id):
+            self.store.release_reservation(principal)
             if params.name in FORCE_BACKGROUND:
                 return await call_next(ctx)  # Nothing started: keep the synchronous behaviour.
             return started

@@ -461,3 +461,74 @@ class MockTransportControlTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ext.MCPError):
                     store.admit("api-key:a")
                 self.assertEqual(store.admit("api-key:b"), "api-key:b")
+
+
+class FinalFixtureControlTests(unittest.IsolatedAsyncioTestCase):
+    def ctx(self):
+        import types
+        return types.SimpleNamespace(
+            protocol_version="2026-07-28",
+            session=types.SimpleNamespace(client_capabilities=types.SimpleNamespace(extensions={EXT: {}})),
+            request=types.SimpleNamespace(headers=types.SimpleNamespace(raw=[(b"authorization", b"Bearer fixture-token")])),
+        )
+
+    async def test_unknown_and_provider_failure_deny_every_operation(self):
+        import hashlib
+        principal = "api-key:" + hashlib.sha256(b"fixture-token").hexdigest()
+        for provider in (lambda p: None, lambda p: {"principal": "api-key:unknown"}, lambda p: (_ for _ in ()).throw(RuntimeError("fixture failure"))):
+            with tempfile.TemporaryDirectory() as tmp:
+                store = ext.TaskStore(Path(tmp) / "ext_tasks.json")
+                rec = store.create(tool="run_command", registry_id="task_0123456789abcdef", principal=principal)
+                extension = ext.TasksExtension(store, identity_provider=provider)
+                calls = []
+                async def mock_call(name, arguments):
+                    calls.append(name)
+                    return type("R", (), {"structured_content": {"ok": True, "task_id": "task_0123456789abcdef"}})()
+                extension.bind(mock_call)
+                operations = (
+                    lambda: extension._get(self.ctx(), ext.TaskIdParams(task_id=rec["id"])),
+                    lambda: extension._update(self.ctx(), ext.UpdateTaskParams(task_id=rec["id"], input_responses={})),
+                    lambda: extension._cancel(self.ctx(), ext.TaskIdParams(task_id=rec["id"])),
+                    lambda: extension.intercept_tool_call(ext.CallToolRequestParams(name="run_command", arguments={"command": "inert", "timeout": 60}), self.ctx(), lambda ctx: None),
+                )
+                for operation in operations:
+                    with self.assertRaises(ext.MCPError):
+                        await operation()
+                self.assertEqual(calls, [])
+
+    async def test_concurrent_admission_never_exceeds_active_limit(self):
+        import asyncio, hashlib
+        principal = "api-key:" + hashlib.sha256(b"fixture-token").hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ext.TaskStore(Path(tmp) / "ext_tasks.json")
+            extension = ext.TasksExtension(store, identity_provider=lambda p: {"principal": principal})
+            calls = []
+            async def mock_call(name, arguments):
+                calls.append(name)
+                await asyncio.sleep(0.05)
+                return type("R", (), {"structured_content": {"ok": True, "task_id": "task_0123456789abcdef"}})()
+            extension.bind(mock_call)
+            params = ext.CallToolRequestParams(name="run_command", arguments={"command": "inert", "timeout": 60})
+            with mock.patch.object(ext, "MAX_ACTIVE_PER_CALLER", 2):
+                results = await asyncio.gather(*(extension.intercept_tool_call(params, self.ctx(), lambda ctx: None) for _ in range(5)), return_exceptions=True)
+            self.assertEqual(sum(isinstance(r, dict) for r in results), 2)
+            self.assertEqual(sum(isinstance(r, ext.MCPError) for r in results), 3)
+            self.assertEqual(len(calls), 2)
+
+    def test_strict_ttl_cleanup_completion_audit_and_public_denial(self):
+        self.assertFalse(ext.extension_enabled({"MCP_TASKS_EXTENSION_ENABLED": "1", "MCP_TASKS_PUBLIC_MODE": "1"}))
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ext.TaskStore(Path(tmp) / "ext_tasks.json")
+            rec = store.create(tool="run_command", registry_id="task_0123456789abcdef", principal="api-key:a")
+            self.assertEqual(rec["ttl_ms"], ext.DEFAULT_TTL_MS)
+            with mock.patch.object(tasks, "get_status", return_value={"id": "task_0123456789abcdef", "status": "completed", "exit_code": 0, "output_tail": "done", "cwd": "/fixture", "command": "inert"}):
+                done = store.refresh(rec)
+            self.assertEqual(done["status"], "completed")
+            audit = store.audit_path.read_text(encoding="utf-8")
+            self.assertIn('"event": "transition"', audit)
+            self.assertIn('"event": "terminal"', audit)
+            expiring = store.create(tool="run_command", registry_id="task_0123456789abcdef", principal="api-key:a")
+            with mock.patch.object(ext.time, "time", return_value=expiring["created_epoch"] + ext.DEFAULT_TTL_MS / 1000):
+                with self.assertRaises(ext.MCPError):
+                    store.lookup(expiring["id"], "api-key:a")
+            self.assertIn('"event": "expired_cleanup"', store.audit_path.read_text(encoding="utf-8"))

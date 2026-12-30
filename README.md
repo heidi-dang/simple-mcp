@@ -831,3 +831,4 @@ This server returns a single JSON response (`json_response=True`), not an SSE st
 ## Task extension defensive policy
 
 The MCP task extension is disabled by default and is not a public feature. It is registered only when `MCP_TASKS_EXTENSION_ENABLED=1` is explicitly set in an isolated candidate environment. Task metadata access fails closed without an authenticated caller and rejects revoked or expired fixture identities. Per-caller request and record limits, TTL expiry, redacted lifecycle audit, and restart terminalization/cleanup of abandoned or expired metadata are enforced in the candidate. Abandoned records are never resumed.
+Public mode is denied even if the generic opt-in is requested: `MCP_TASKS_PUBLIC_MODE=1` forces the extension off. Real privileged integration remains unqualified/no-go.
