@@ -13,7 +13,7 @@ Environment:
 Start receiver:
 ```bash
 cd /home/asus/Workspace/simple-mcp-pr-bus
-python3 -m pip install fastapi uvicorn httpx2
+python3 -m pip install fastapi uvicorn httpx
 GITHUB_WEBHOOK_SECRET=... GITHUB_BOT_LOGIN=... python3 -m bus.webhook_receiver
 ```
 
