@@ -145,6 +145,7 @@ class _FakeGitHub(BaseHTTPRequestHandler):
 
 
 class GitHubOAuthIntegrationTests(unittest.TestCase):
+    server_script = "server.py"
     @classmethod
     def setUpClass(cls) -> None:
         cls._tmp = tempfile.TemporaryDirectory(prefix="simple-mcp-oauth-")
@@ -158,7 +159,11 @@ class GitHubOAuthIntegrationTests(unittest.TestCase):
         cls.public_url = f"http://127.0.0.1:{cls.port}"
         config_dir = cls.home / ".config" / "local-mcp"
         config_dir.mkdir(parents=True, exist_ok=True)
+        cls.project = cls.home / "fixture-project"
+        cls.project.mkdir()
         config = {
+            "remote_dev_roots": [str(cls.project)],
+            "remote_dev_port": cls.port,
             "default_roots": [str(cls.home)],
             "host": "127.0.0.1",
             "port": cls.port,
@@ -189,7 +194,7 @@ class GitHubOAuthIntegrationTests(unittest.TestCase):
         env.pop("XDG_CONFIG_HOME", None)
         env.pop("XDG_STATE_HOME", None)
         cls.proc = subprocess.Popen(
-            [sys.executable, str(REPO / "server.py")],
+            [sys.executable, str(REPO / cls.server_script)],
             cwd=str(REPO),
             env=env,
             stdout=subprocess.PIPE,
@@ -438,6 +443,39 @@ class GitHubOAuthIntegrationTests(unittest.TestCase):
         status, _, body = self._callback("good-code", "not-a-real-state")
         self.assertEqual(status, 400)
         self.assertIn(b"expired", body)
+
+
+class RemoteOAuthIntegrationTests(GitHubOAuthIntegrationTests):
+    server_script = "remote_server.py"
+
+    def test_authenticated_source_editing(self):
+        token = self._full_login()["access_token"]
+        def call(name, args, access=token):
+            headers = {"Accept": "application/json, text/event-stream",
+                       "MCP-Protocol-Version": "2026-07-28", "MCP-Method": "tools/call",
+                       "mcp-name": name}
+            if access:
+                headers["Authorization"] = "Bearer " + access
+            payload = {"jsonrpc": "2.0", "id": 12, "method": "tools/call",
+                       "params": {"name": name, "arguments": args,
+                                  "_meta": DISCOVER_ENVELOPE["params"]["_meta"]}}
+            status, _, body = _json_request("POST", self.public_url + "/mcp", json_body=payload, headers=headers)
+            if status != 200:
+                return status, body
+            return status, json.loads(body["result"]["content"][0]["text"])
+        args = {"workspace": str(self.project), "path": "app.py", "content": "print(1)\n"}
+        self.assertEqual(call("write_file", args, None)[0], 401)
+        self.assertFalse((self.project / "app.py").exists())
+        status, result = call("write_file", args)
+        self.assertEqual(status, 200, result)
+        self.assertTrue(result["ok"], result)
+        status, result = call("edit_file", {"workspace": str(self.project), "path": "app.py", "old_text": "1", "new_text": "2"})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((self.project / "app.py").read_text(), "print(2)\n")
+        status, result = call("read_file", {"workspace": str(self.project), "path": "app.py"})
+        self.assertEqual(result["content"], "print(2)\n")
+        status, result = call("read_file", {"workspace": str(self.project), "path": "../outside.txt"})
+        self.assertFalse(result["ok"], result)
 
 
 class CloudflareHelperTests(unittest.TestCase):

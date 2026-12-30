@@ -31,9 +31,10 @@ class WorkspaceError(ValueError):
 
 def roots(config: dict[str, Any]) -> list[Path]:
     selected: list[Path] = []
-    if not config.get('remote_dev_roots'):
-        return []
-    for raw in config.get('remote_dev_roots', []):
+    entries = config.get('remote_dev_roots', [])
+    if not isinstance(entries, list):
+        raise WorkspaceError('remote_dev_roots must be a list')
+    for raw in entries:
         if not isinstance(raw, str) or not raw.strip():
             raise WorkspaceError('remote_dev_roots contains an invalid entry')
         path = Path(raw).expanduser().resolve(strict=True)
@@ -59,9 +60,18 @@ def resolve(config: dict[str, Any], root: str, relative: str = '.', *, write: bo
         raise WorkspaceError('Only workspace-relative paths are allowed')
     if any(p in PROTECTED_PARTS for p in candidate.parts) or candidate.name.lower() in PROTECTED_NAMES:
         raise WorkspaceError('Credential or internal path is protected')
+    # Refuse symbolic links and hard-linked files rather than treating aliases
+    # as independently authorized source files.
+    current = chosen
+    for part in candidate.parts:
+        current = current / part
+        if current.is_symlink():
+            raise WorkspaceError('Symbolic links are not supported')
     result = (chosen / candidate).resolve(strict=False)
     if not result.is_relative_to(chosen):
         raise WorkspaceError('Path escapes authorized workspace')
+    if result.exists() and result.is_file() and result.stat().st_nlink != 1:
+        raise WorkspaceError('Hard-linked files are not supported')
     if write and result == chosen:
         raise WorkspaceError('Cannot overwrite workspace root')
     return result

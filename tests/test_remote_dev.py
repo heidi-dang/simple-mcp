@@ -45,6 +45,24 @@ class RemoteDevelopmentTests(unittest.TestCase):
             remote_dev.resolve(self.cfg,str(self.base),'.')
         self.assertEqual(self.outside.read_text(),'private')
 
+    def test_file_aliases_are_rejected(self):
+        protected = self.project / '.env'
+        protected.write_text('fixture only')
+        (self.project / 'alias.txt').symlink_to(protected)
+        os.link(self.outside, self.project / 'hardlink.txt')
+        for name in ('alias.txt', 'hardlink.txt'):
+            with self.subTest(name=name):
+                with self.assertRaises(remote_dev.WorkspaceError):
+                    remote_dev.read_file(self.cfg, self.root, name)
+                with self.assertRaises(remote_dev.WorkspaceError):
+                    remote_dev.write_file(self.cfg, self.root, name, 'changed')
+        self.assertEqual(self.outside.read_text(), 'private')
+        self.assertEqual(protected.read_text(), 'fixture only')
+
+    def test_invalid_root_configuration(self):
+        with self.assertRaises(remote_dev.WorkspaceError):
+            remote_dev.roots({'remote_dev_roots': self.root})
+
     def test_actual_command_tests_dependencies_and_git(self):
         remote_dev.write_file(self.cfg,self.root,'app.py','print(2+3)\n')
         try:
