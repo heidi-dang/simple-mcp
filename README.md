@@ -229,6 +229,56 @@ Neither era requires or returns `Mcp-Session-Id`.
   remains public. Without API-key authentication, the existing localhost transport
   protections remain in place.
 
+### Routing headers and cache metadata
+
+On modern `2026-07-28` POST `/mcp` requests, `Mcp-Method` is required and must
+exactly match the JSON-RPC `method`. `Mcp-Name` is required for `tools/call` and
+`prompts/get` (matching `params.name`) and for `resources/read` (matching
+`params.uri`), as well as for custom methods that declare a named target.
+`Mcp-Name` supports the standard `=?base64?...?=` UTF-8 encoding.
+Missing required headers, duplicate headers, mismatches, `Mcp-Name` without
+`Mcp-Method`, and `Mcp-Name` on a method without a named target return HTTP 400
+with JSON-RPC `-32020` (HeaderMismatch), before the request executes.
+
+Modern JSON-RPC batches return HTTP 400 with `-32600`, because one set of routing
+headers cannot describe a batch and this protocol version does not support batches.
+Modern notifications may omit routing headers. If a notification supplies them,
+they are checked by the same rules; conflicts return HTTP 400 and the notification
+is not dispatched. Consistent notifications receive HTTP 202. Legacy clients,
+including those with no protocol-version header, keep their existing behavior and
+legacy routing headers are not checked by this middleware.
+
+Successful complete modern results from `tools/list`, `prompts/list`,
+`resources/list`, `resources/templates/list`, and `resources/read` include
+`ttlMs` and `cacheScope`. Defaults are `ttlMs: 0` (immediately stale) and
+`cacheScope: "private"` (reuse only within the same authorization context).
+Errors, interim `input_required` results, tool calls, and legacy results do not
+receive these configured fields. `server/discover` retains its existing SDK cache
+metadata.
+
+Configure cache hints in `~/.config/local-mcp/config.json` and restart the server:
+
+```json
+{
+  "cache": {
+    "ttlMs": 0,
+    "cacheScope": "private",
+    "methods": {
+      "tools/list": { "ttlMs": 5000, "cacheScope": "private" },
+      "resources/read": { "ttlMs": 1000 }
+    }
+  }
+}
+```
+
+This example shows the optional `cache` entry only; keep the existing configuration
+fields alongside it. Per-method values override global values. `ttlMs` must be a
+non-negative integer. `cacheScope` must be `"private"` or `"public"`; use
+`"public"` only for results that every caller may see. Invalid cache configuration
+prevents startup. Results of multi-round-trip retries always use `ttlMs: 0` and
+`cacheScope: "private"`.
+
+
 ### ChatGPT / OpenAI Secure MCP Tunnel (optional)
 
 1. Install the official OpenAI `tunnel-client` binary at `~/.local/bin/tunnel-client`.
@@ -526,7 +576,7 @@ Components:
 - `terminals.py` — interactive PTY session manager with cursor-based reads and bounded output buffers.
 - `projects.py` — project type/command detection and parsing of test runner output into `test_summary`.
 - `api_auth.py` — static Bearer/API-key loading, SHA-256 hashing, and ASGI auth middleware.
-- `mcp_protocol.py` — cross-era validation of MCP protocol version headers and request metadata.
+- `mcp_protocol.py` — cross-era validation of MCP protocol version headers, request metadata, routing headers, and result cache metadata.
 - `cloudflared-run` — launches `cloudflared` from a tunnel token or `~/.cloudflared/config.yml`.
 - `mcpctl` — local operator CLI.
 - `check-tunnel-env` — validates tunnel credentials in `tunnel.env` before starting the tunnel service.

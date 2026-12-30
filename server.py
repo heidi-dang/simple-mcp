@@ -2429,7 +2429,14 @@ def build_app() -> Any:
         stateless_http=True,
         transport_security=transport_security,
     )
-    app.add_middleware(mcp_protocol.ProtocolMetadataMiddleware, mcp_server=server)
+    # Starlette instantiates middleware lazily; reject invalid cache settings at startup.
+    cache = CFG.get("cache", {})
+    mcp_protocol.parse_cache_config(cache)
+    app.add_middleware(
+        mcp_protocol.ProtocolMetadataMiddleware,
+        mcp_server=server,
+        cache=cache,
+    )
     # Starlette makes the most recently added middleware outermost. Authentication
     # must run first, including for server/discover and invalid protocol requests.
     if _api_keys is not None:

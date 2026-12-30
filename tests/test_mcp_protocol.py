@@ -50,7 +50,7 @@ def legacy(method: str = "tools/list", **params):
 
 
 class IsolatedServer:
-    def __init__(self, authenticated: bool):
+    def __init__(self, authenticated: bool, *, cache=MISSING, fixtures=False):
         self.tmp = tempfile.TemporaryDirectory(prefix="simple-mcp-protocol-")
         self.home = Path(self.tmp.name)
         self.key = secrets.token_urlsafe(32)
@@ -64,10 +64,10 @@ class IsolatedServer:
                     break
             config_dir = self.home / ".config" / "local-mcp"
             config_dir.mkdir(parents=True)
-            (config_dir / "config.json").write_text(
-                json.dumps({"default_roots": [str(self.home)], "host": "127.0.0.1", "port": self.port}),
-                encoding="utf-8",
-            )
+            config = {"default_roots": [str(self.home)], "host": "127.0.0.1", "port": self.port}
+            if cache is not MISSING:
+                config["cache"] = cache
+            (config_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
             if authenticated:
                 (config_dir / "auth.json").write_text(
                     json.dumps({
@@ -80,8 +80,22 @@ class IsolatedServer:
             env.pop("XDG_CONFIG_HOME", None)
             env.pop("XDG_STATE_HOME", None)
             self.log = open(self.home / "server.log", "w+b")
+            command = [sys.executable, "-B", str(REPO / "server.py")]
+            if fixtures:
+                launcher = (
+                    f"import sys; sys.path.insert(0, {str(REPO)!r})\n"
+                    "import server\n"
+                    "@server.server.resource('test://café')\n"
+                    "def fixture_resource() -> str:\n"
+                    "    return 'fixture content'\n"
+                    "@server.server.prompt(name='fixture-prompt')\n"
+                    "def fixture_prompt() -> str:\n"
+                    "    return 'fixture prompt'\n"
+                    "server.main()\n"
+                )
+                command = [sys.executable, "-B", "-c", launcher]
             self.proc = subprocess.Popen(
-                [sys.executable, "-B", str(REPO / "server.py")],
+                command,
                 cwd=str(REPO), env=env, stdout=self.log, stderr=subprocess.STDOUT,
             )
             deadline = time.monotonic() + 15
