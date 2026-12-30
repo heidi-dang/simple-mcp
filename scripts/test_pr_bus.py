@@ -12,8 +12,8 @@ with tempfile.TemporaryDirectory() as td:
     async def fake_dispatch(message,event,delivery_id=None):dispatched.append((message,event))
     router.dispatch=fake_dispatch
     client=TestClient(webhook_receiver.app)
-    def send(body,delivery='d1',author='dot',valid=True,event='issue_comment'):
-        payload={'action':'created','comment':{'body':body,'user':{'login':author}},'issue':{'number':1}}
+    def send(body,delivery='d1',author='heidi-dang',valid=True,event='issue_comment',repo='heidi-dang/simple-mcp',pr=1):
+        payload={'action':'created','repository':{'full_name':repo},'comment':{'body':body,'user':{'login':author}},'issue':{'number':pr}}
         raw=json.dumps(payload).encode();sig='sha256='+hmac.new(b'test-secret',raw,hashlib.sha256).hexdigest()
         return client.post('/webhooks/github',content=raw,headers={'X-GitHub-Event':event,'X-GitHub-Delivery':delivery,'X-Hub-Signature-256':sig if valid else 'sha256=bad','Content-Type':'application/json'})
     assert client.post('/webhooks/github',content=b'{}',headers={'X-GitHub-Event':'ping','X-GitHub-Delivery':'ping','X-Hub-Signature-256':'sha256='+hmac.new(b'test-secret',b'{}',hashlib.sha256).hexdigest()}).status_code==200
@@ -26,5 +26,10 @@ with tempfile.TemporaryDirectory() as td:
     r=send(format_bus_message('muse','dot','echo',2,2),delivery='d2',author='heidi-dang');assert r.json()['reason']=='self_echo',r.text
     r=send(format_bus_message('grok','human','echo',3,2),delivery='d5',author='heidi-dang');assert r.json()['reason']=='self_echo',r.text
     r=send(format_bus_message('dot','muse','too far',1,6,5),delivery='d3');assert r.json()['reason']=='round_cutoff',r.text
+    r=send(format_bus_message('dot','muse','wrong repo',9,1),delivery='d6',repo='evil/repo');assert r.json()['reason']=='wrong_repository',r.text
+    r=send(format_bus_message('dot','muse','wrong pr',9,1),delivery='d7',pr=2);assert r.json()['reason']=='wrong_pr',r.text
+    r=send(format_bus_message('dot','muse','wrong author',9,1),delivery='d8',author='someone-else');assert r.json()['reason']=='unauthorized_sender',r.text
+    r=send(format_bus_message('dot','muse','cap',9,6,99),delivery='d9');assert r.json()['reason']=='round_cutoff',r.text
+    assert format_bus_message('muse','dot','body',5,2).endswith('-->') and format_bus_message('muse','dot','body',5,2).startswith('body')
     assert len(dispatched)==1
-print('PR bus tests passed: valid HMAC, invalid HMAC 401, duplicate delivery/round drop, self-echo drop, round=6 cutoff')
+print('PR bus tests passed: valid HMAC, invalid HMAC 401, duplicate delivery/round drop, self-echo drop, boundary rejection, max_rounds cap, terminal footer, round=6 cutoff')

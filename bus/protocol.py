@@ -21,5 +21,5 @@ def parse_bus_message(text:str)->BusMessage|None:
     except (TypeError,ValueError):return None
     return BusMessage(sender,target,data.get('assignment'),rnd,max(1,max_rounds),_RE.sub('',text,count=1).strip())
 def format_bus_message(sender:str,target:str,body:str,assignment=None,round:int=1,max_rounds:int=DEFAULT_MAX_ROUNDS)->str:
-    meta={'from':sender,'to':target,'assignment':assignment,'round':round,'max_rounds':max_rounds}
-    return f"<!-- bus: {json.dumps(meta,separators=(',',':'))} -->\n{body.strip()}"
+    meta={'from':sender,'to':target,'assignment':assignment,'round':round,'max_rounds':min(max_rounds,DEFAULT_MAX_ROUNDS)}
+    return f"{body.strip()}\n<!-- bus: {json.dumps(meta,separators=(',',':'))} -->"
