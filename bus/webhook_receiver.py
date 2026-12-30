@@ -28,10 +28,12 @@ async def github_webhook(request:Request,background:BackgroundTasks):
     if not delivery:return JSONResponse({'error':'missing delivery id'},status_code=400)
     if message is None:
         log.record(delivery,author,None,None,None,None,'ignored_no_bus_metadata');return JSONResponse({'status':'ignored','reason':'no_bus_metadata'},status_code=202)
-    bot=os.environ.get('GITHUB_BOT_LOGIN','')
-    if (bot and author==bot and message.sender in {'muse','grok'}) or message.sender==message.target:
+    if message.sender==message.target or (message.sender in {'muse','grok'} and message.target in {'human','dot'}):
         inserted=log.record(delivery,message.sender,message.target,message.assignment,message.round,message.max_rounds,'dropped_self_echo')
         return JSONResponse({'status':'dropped' if inserted else 'duplicate','reason':'self_echo'},status_code=202)
+    if log.has_assignment_round(message.assignment,message.round):
+        inserted=log.record(delivery,message.sender,message.target,message.assignment,message.round,message.max_rounds,'dropped_duplicate_round')
+        return JSONResponse({'status':'duplicate' if inserted else 'duplicate','reason':'duplicate_round'},status_code=202)
     if message.round>message.max_rounds:
         inserted=log.record(delivery,message.sender,message.target,message.assignment,message.round,message.max_rounds,'dropped_round_cutoff')
         return JSONResponse({'status':'dropped' if inserted else 'duplicate','reason':'round_cutoff'},status_code=202)
