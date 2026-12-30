@@ -13,3 +13,5 @@ class BusEventLog:
             with self._lock,self._connect() as c:c.execute('INSERT INTO bus_events(delivery_id,sender,target,assignment,round,max_rounds,status,timestamp) VALUES(?,?,?,?,?,?,?,?)',(delivery_id,sender,target,None if assignment is None else str(assignment),round,max_rounds,status,time.time()))
             return True
         except sqlite3.IntegrityError:return False
+    def update_status(self,delivery_id,status):
+        with self._lock,self._connect() as c:c.execute('UPDATE bus_events SET status=? WHERE delivery_id=?',(status,delivery_id))

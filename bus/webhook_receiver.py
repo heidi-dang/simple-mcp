@@ -37,7 +37,7 @@ async def github_webhook(request:Request,background:BackgroundTasks):
         return JSONResponse({'status':'dropped' if inserted else 'duplicate','reason':'round_cutoff'},status_code=202)
     if not log.record(delivery,message.sender,message.target,message.assignment,message.round,message.max_rounds,'accepted'):
         return JSONResponse({'status':'duplicate'},status_code=202)
-    background.add_task(router.dispatch,message,payload)
+    background.add_task(router.dispatch,message,payload,delivery)
     return JSONResponse({'status':'accepted'},status_code=202)
 if __name__=='__main__':
     import uvicorn;uvicorn.run(app,host='127.0.0.1',port=8767)

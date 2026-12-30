@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory() as td:
     from bus import webhook_receiver,router
     from bus.protocol import format_bus_message
     dispatched=[]
-    async def fake_dispatch(message,event):dispatched.append((message,event))
+    async def fake_dispatch(message,event,delivery_id=None):dispatched.append((message,event))
     router.dispatch=fake_dispatch
     client=TestClient(webhook_receiver.app)
     def send(body,delivery='d1',author='dot',valid=True,event='issue_comment'):
