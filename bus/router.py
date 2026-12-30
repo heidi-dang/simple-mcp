@@ -11,7 +11,7 @@ DEFAULT_GROK_WEBHOOK_URL='https://api2.cursor.sh/automations/webhook/2f8d91aa-d2
 DEFAULT_GROK_SECRET_FILE='/home/asus/.config/ai-workflow-chat/grok-webhook.secret'
 async def dispatch(message,event:dict,delivery_id:str|None=None)->None:
     target=(message.target or '').lower().lstrip('@')
-    payload={'from':message.sender,'to':message.target,'assignment':message.assignment,'round':message.round,'max_rounds':min(message.max_rounds,5),'body':message.body,'event':event}
+    payload={'from':message.sender,'to':message.target,'assignment':message.assignment,'round':message.round,'max_rounds':min(message.max_rounds,60),'body':message.body,'event':event}
     status='failed'
     try:
         async with httpx.AsyncClient(timeout=10) as client:
@@ -29,8 +29,8 @@ async def dispatch(message,event:dict,delivery_id:str|None=None)->None:
             else:
                 log.info('bus dispatch ignored target=%s delivery=%s',target,delivery_id);return
         status='dispatched' if 200<=r.status_code<300 else 'failed'
-        if target=='grok' and status=='dispatched' and os.environ.get('GITHUB_TOKEN') and message.round<min(message.max_rounds,5):
-            reply=format_bus_message('grok','human','OK — Grok received the PR bus ping.',assignment=message.assignment,round=message.round+1,max_rounds=min(message.max_rounds,5))
+        if target=='grok' and status=='dispatched' and os.environ.get('GITHUB_TOKEN') and message.round<min(message.max_rounds,60):
+            reply=format_bus_message('grok','human','OK — Grok received the PR bus ping.',assignment=message.assignment,round=message.round+1,max_rounds=min(message.max_rounds,60))
             posted=await post_pr_comment(reply);print(f"bus reply target=grok comment_id={posted.get('id')} url={posted.get('html_url')}",flush=True)
         log.warning('bus dispatch target=%s delivery=%s http_status=%s body=%r',target,delivery_id,r.status_code,r.text[:300])
         print(f'bus dispatch target={target} delivery={delivery_id} http_status={r.status_code} body={r.text[:300]!r}',flush=True)

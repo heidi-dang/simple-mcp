@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as td:
     r=send(format_bus_message('dot','muse','wrong repo',9,1),delivery='d6',repo='evil/repo');assert r.json()['reason']=='wrong_repository',r.text
     r=send(format_bus_message('dot','muse','wrong pr',9,1),delivery='d7',pr=2);assert r.json()['reason']=='wrong_pr',r.text
     r=send(format_bus_message('dot','muse','wrong author',9,1),delivery='d8',author='someone-else');assert r.json()['reason']=='unauthorized_sender',r.text
-    r=send(format_bus_message('dot','muse','cap',9,6,99),delivery='d9');assert r.json()['reason']=='round_cutoff',r.text
+    r=send(format_bus_message('dot','muse','cap',9,61,99),delivery='d9');assert r.json()['reason']=='round_cutoff',r.text
     assert format_bus_message('muse','dot','body',5,2).endswith('-->') and format_bus_message('muse','dot','body',5,2).startswith('body')
     assert len(dispatched)==1
-print('PR bus tests passed: valid HMAC, invalid HMAC 401, duplicate delivery/round drop, self-echo drop, boundary rejection, max_rounds cap, terminal footer, round=6 cutoff')
+print('PR bus tests passed: valid HMAC, invalid HMAC 401, duplicate delivery/round drop, self-echo drop, boundary rejection, max_rounds cap, terminal footer, round>60 cutoff')

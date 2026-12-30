@@ -1,7 +1,7 @@
 from __future__ import annotations
-import json,re
+import json,os,re
 from dataclasses import dataclass
-DEFAULT_MAX_ROUNDS=5
+DEFAULT_MAX_ROUNDS=int(os.environ.get('BUS_MAX_ROUNDS','60'))
 _RE=re.compile(r'<!--\s*bus:\s*(\{.*?\})\s*-->',re.S)
 @dataclass(frozen=True)
 class BusMessage:
