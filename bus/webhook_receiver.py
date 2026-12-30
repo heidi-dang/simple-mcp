@@ -31,7 +31,7 @@ async def github_webhook(request:Request,background:BackgroundTasks):
     repo=((payload.get('repository') or {}).get('full_name') or '');pr_number=(payload.get('issue') or {}).get('number')
     boundary_reason=None
     if repo!='heidi-dang/simple-mcp':boundary_reason='wrong_repository'
-    elif pr_number!=1:boundary_reason='wrong_pr'
+    elif pr_number!=int(os.environ.get('BUS_ISSUE_NUMBER','2')):boundary_reason='wrong_pr'
     elif author!='heidi-dang':boundary_reason='unauthorized_sender'
     if boundary_reason:
         inserted=log.record(delivery,message.sender,message.target,message.assignment,message.round,message.max_rounds,'dropped_'+boundary_reason)
