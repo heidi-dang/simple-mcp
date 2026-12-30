@@ -27,6 +27,7 @@ async def muse_hook(request:Request):
             except Exception as exc:
                 return {'status':'handoff_failed','error':type(exc).__name__}
         sender=str(payload.get('from') or '').lower();rnd=int(payload.get('round') or 1);max_rounds=min(int(payload.get('max_rounds') or 60),60)
+        if os.environ.get('LOOP_TEST_MODE','0')!='1':return {'status':'accepted_no_auto_reply','reason':'substantive Muse reply required'}
         if sender in {'dot','human'} and rnd<max_rounds and os.environ.get('GITHUB_TOKEN'):
             assignment=payload.get('assignment');target=sender
             text=format_bus_message('muse',target,f"@{target} Loop test round {rnd+1} — Muse received assignment {assignment}, round {rnd}. Ready for round {rnd+2} closure.",assignment=assignment,round=rnd+1,max_rounds=max_rounds)

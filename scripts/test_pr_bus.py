@@ -32,4 +32,9 @@ with tempfile.TemporaryDirectory() as td:
     r=send(format_bus_message('dot','muse','cap',9,61,99),delivery='d9');assert r.json()['reason']=='round_cutoff',r.text
     assert format_bus_message('muse','dot','body',5,2).endswith('-->') and format_bus_message('muse','dot','body',5,2).startswith('body')
     assert len(dispatched)==1
+    os.environ['GITHUB_TOKEN']='test-token';os.environ.pop('LOOP_TEST_MODE',None)
+    from workers import muse_worker
+    worker_client=TestClient(muse_worker.app)
+    r=worker_client.post('/hooks/muse',json={'from':'dot','assignment':12,'round':1,'max_rounds':60,'body':'deep debate'})
+    assert r.json()['status']=='accepted_no_auto_reply',r.text
 print('PR bus tests passed: valid HMAC, invalid HMAC 401, duplicate delivery/round drop, self-echo drop, boundary rejection, max_rounds cap, terminal footer, round>60 cutoff')
