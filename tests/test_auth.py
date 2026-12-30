@@ -120,6 +120,45 @@ class ApiKeyConfigTests(unittest.TestCase):
         self.assertFalse(api_auth.valid_api_key_shape("REPLACE-" + "a" * 30))
 
 
+class ParticipantIdentityTests(unittest.TestCase):
+    def test_muse_key_maps_to_participant_and_other_keys_do_not(self) -> None:
+        self.assertEqual(api_auth.participant_for_key_name("muse"), "muse")
+        self.assertEqual(api_auth.participant_for_key_name(" Muse "), "muse")
+        self.assertIsNone(api_auth.participant_for_key_name("grok"))
+        self.assertIsNone(api_auth.participant_for_key_name(None))
+
+    def test_middleware_records_muse_participant_in_scope(self) -> None:
+        captured = {}
+
+        async def app(scope, receive, send):
+            captured.update(scope)
+
+        async def receive():
+            return {"type": "http.request", "body": b""}
+
+        async def send(message):
+            raise AssertionError(f"unexpected response: {message}")
+
+        keys = [
+            ("grok", api_auth.hash_api_key("grok-test-api-key-0123456789abcdef")),
+            ("muse", api_auth.hash_api_key("muse-test-api-key-0123456789abcdef")),
+        ]
+        middleware = api_auth.StaticBearerAuthMiddleware(app, keys=keys)
+        scope = {
+            "type": "http",
+            "path": "/mcp",
+            "method": "POST",
+            "headers": [
+                (b"authorization", b"Bearer muse-test-api-key-0123456789abcdef"),
+                (b"cf-ray", b"test-ray"),
+            ],
+        }
+        anyio.run(middleware, scope, receive, send)
+        self.assertEqual(captured["api_key_name"], "muse")
+        self.assertEqual(captured["api_key_participant"], "muse")
+        self.assertEqual(api_auth.authenticated_participant(captured), "muse")
+
+
 class StaticBearerIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -127,6 +166,7 @@ class StaticBearerIntegrationTests(unittest.TestCase):
         cls.home = Path(cls._tmp.name)
         cls.port = _free_port()
         cls.api_key = "grok-test-api-key-0123456789abcdef"
+        cls.muse_api_key = "muse-test-api-key-0123456789abcdef"
         config_dir = cls.home / ".config" / "local-mcp"
         config_dir.mkdir(parents=True, exist_ok=True)
         config = {
@@ -138,7 +178,10 @@ class StaticBearerIntegrationTests(unittest.TestCase):
         os.chmod(config_dir / "config.json", 0o600)
         auth = {
             "enabled": True,
-            "keys": [{"name": "grok", "sha256": hashlib.sha256(cls.api_key.encode()).hexdigest()}],
+            "keys": [
+                {"name": "grok", "sha256": hashlib.sha256(cls.api_key.encode()).hexdigest()},
+                {"name": "muse", "sha256": hashlib.sha256(cls.muse_api_key.encode()).hexdigest()},
+            ],
         }
         (config_dir / "auth.json").write_text(json.dumps(auth), encoding="utf-8")
         os.chmod(config_dir / "auth.json", 0o600)
@@ -235,6 +278,17 @@ class StaticBearerIntegrationTests(unittest.TestCase):
         code, _, body = _post(self.url, DISCOVER_ENVELOPE, headers)
         self.assertEqual(code, 200, body)
         self.assertIn("2026-07-28", body["result"]["supportedVersions"])
+
+    def test_muse_bearer_works_through_cloudflare_headers(self) -> None:
+        headers = {
+            **self.headers,
+            "Authorization": f"Bearer {self.muse_api_key}",
+            "Host": "simple-mcp.tnaprovider.com.au",
+            "cf-ray": "test-ray",
+            "cf-connecting-ip": "1.2.3.4",
+        }
+        code, _, body = _post(self.url, DISCOVER_ENVELOPE, headers)
+        self.assertEqual(code, 200, body)
 
     def test_x_api_key_header_works(self) -> None:
         code, _, body = _post(self.url, DISCOVER_ENVELOPE, {**self.headers, "X-API-Key": self.api_key})

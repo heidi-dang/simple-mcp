@@ -21,12 +21,20 @@ LIVE_DB = Path("/home/asus/Workspace/ai-workflow-chat/workflow.sqlite")
 APP_DIR = "/home/asus/Workspace/ai-workflow-chat"
 
 
-def ctx_with(headers):
-    return types.SimpleNamespace(request_context=types.SimpleNamespace(request=types.SimpleNamespace(headers=headers)))
+def ctx_with(headers, scope=None):
+    return types.SimpleNamespace(
+        request_context=types.SimpleNamespace(
+            request=types.SimpleNamespace(headers=headers, scope=scope or {})
+        )
+    )
 
 
 DOT = ctx_with({"host": "127.0.0.1:8775", "content-type": "application/json"})
 GROK = ctx_with({"host": "simple-mcp.tnaprovider.com.au", "cf-ray": "abc", "cf-connecting-ip": "1.2.3.4"})
+MUSE = ctx_with(
+    {"host": "simple-mcp.tnaprovider.com.au", "cf-ray": "abc", "cf-connecting-ip": "1.2.3.4"},
+    scope={"api_key_name": "muse", "api_key_participant": "muse"},
+)
 
 
 def backup(src: Path, dst: Path) -> None:
@@ -50,6 +58,12 @@ class SubmitReviewTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix="submit-review-")
         self.db = Path(self.tmp.name) / "workflow-copy.sqlite"
         backup(LIVE_DB, self.db)
+        # Normalize only the disposable copy: the live assignment may already
+        # have been reviewed by Dot before this test suite runs.
+        conn = sqlite3.connect(self.db)
+        conn.execute("UPDATE work_assignments SET status='reported' WHERE id=2")
+        conn.commit()
+        conn.close()
         self._saved_db = server._WORKFLOW_DB
         server._WORKFLOW_DB = self.db
         server._PR_STATE.update(path=None, room=None, wf=None)
@@ -92,6 +106,26 @@ class SubmitReviewTests(unittest.TestCase):
         res = server.submit_review(2, "needs_changes", "please revise", ctx=GROK)
         self.assertFalse(res["ok"], res)
         self.assertIn("restricted to the chief", res["error"])
+        self.assertEqual(self.counts(), before)
+
+    def test_participant_identity_mapping_preserves_dot_and_grok(self):
+        self.assertEqual(server._pr_transport_author(DOT), "Dot")
+        self.assertEqual(server._pr_transport_author(GROK), "grok")
+        self.assertEqual(server._pr_transport_author(MUSE), "muse")
+        self.assertEqual(server._PR_AUTHORS["muse"], "AI · muse")
+
+    def test_muse_mention_is_assignment_update_and_webhook_summary(self):
+        self.assertEqual(server._wau_classify("Reply on assignment #2\n@muse handoff", 2), "mention")
+        summary = server._pr_summary({"status": "accepted", "target": "@muse", "round": 1, "task_id": 2, "http_status": 200})
+        self.assertEqual(summary["target"], "@muse")
+        self.assertEqual(summary["http_status"], 200)
+
+    def test_muse_transport_is_rejected(self):
+        before = self.counts()
+        res = server.submit_review(2, "needs_changes", "please revise", ctx=MUSE)
+        self.assertFalse(res["ok"], res)
+        self.assertIn("restricted to the chief", res["error"])
+        self.assertIn("identified as muse", res["error"])
         self.assertEqual(self.counts(), before)
 
     def test_unknown_transport_is_rejected(self):
@@ -180,6 +214,10 @@ class SubmitReviewHttpTests(base.ProtocolAssertions, unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory(prefix="submit-review-http-")
         cls.db = Path(cls.tmp.name) / "workflow-copy.sqlite"
         backup(LIVE_DB, cls.db)
+        conn = sqlite3.connect(cls.db)
+        conn.execute("UPDATE work_assignments SET status='reported' WHERE id=2")
+        conn.commit()
+        conn.close()
         original_popen = base.subprocess.Popen
 
         def popen(command, *a, **kw):

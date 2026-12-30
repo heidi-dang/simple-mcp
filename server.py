@@ -2032,7 +2032,7 @@ _WFM_SLICE_SECONDS = 15.0
 _WFM_POLL_SECONDS = 1.0
 _WFM_MAX_ITEMS = 20
 _WFM_TEXT_LIMIT = 500
-_WFM_MENTION_RE = re.compile(r"(?i)(?<![A-Za-z0-9_.])@(grok|dot)\b")
+_WFM_MENTION_RE = re.compile(r"(?i)(?<![A-Za-z0-9_.])@(grok|dot|muse)\b")
 _WFM_REPORT_RE = re.compile(r"\AReport for assignment #(\d+)\n(.*)\Z", re.S)
 _WFM_QUESTION_RE = re.compile(r"\AQuestion for assignment #(\d+)\n(.*)\Z", re.S)
 
@@ -2111,7 +2111,7 @@ def _wfm_scan(conn: "_sqlite3.Connection", since_id: int) -> tuple[list[dict[str
 
 
 def _wfm_is_cloudflare(ctx: Any) -> bool:
-    return _pr_transport_author(ctx) == "grok"
+    return _pr_has_cloudflare_headers(ctx)
 
 
 def _wfm_budget(timeout_sec: Any, ctx: Any) -> tuple[int, int, bool]:
@@ -2143,7 +2143,7 @@ def _wfm_poll_until_slice_end(deadline: float) -> None:
         "Read-only long-poll of the AI Workflow Chat room (workflow.sqlite opened with mode=ro and "
         "query_only; nothing is written). Waits until a relevant new room message with messages.id > since_id "
         "appears, or timeout_sec elapses, polling about once per second. A message is relevant when either "
-        "(a) its text contains an @grok or @dot mention (case-insensitive, '@' not preceded by a letter, digit, "
+        "(a) its text contains an @grok, @dot or @muse mention (case-insensitive, '@' not preceded by a letter, digit, "
         "'_' or '.'), from any author including bots, or (b) it is the room message posted for a report "
         "('Report for assignment #N ...') or question ('Question for assignment #N ...') that has a matching "
         "workflow.report_ready / workflow.question_ready notification, which is how reports and questions reach "
@@ -2200,7 +2200,7 @@ def wait_for_mention(since_id: int = 0, timeout_sec: int = _WFM_DEFAULT_TIMEOUT,
 
 # --- post_reply: minimal write of a participant reply into the AI Workflow Chat room ---
 _WORKFLOW_APP_DIR = "/home/asus/Workspace/ai-workflow-chat"
-_PR_AUTHORS = {"Dot": "AI · Dot", "grok": "AI · grok"}
+_PR_AUTHORS = {"Dot": "AI · Dot", "grok": "AI · grok", "muse": "AI · muse"}
 _PR_STATE: dict[str, Any] = {"path": None, "room": None, "wf": None}
 _PR_LOCK = threading.Lock()
 _PR_REQUESTS: dict[tuple[str, str], tuple[int, str]] = {}  # (author, request_id) -> (message_id, body)
@@ -2224,26 +2224,53 @@ def _pr_workflow():
 def _pr_summary(res: Any) -> dict[str, Any] | None:
     if not isinstance(res, dict):
         return None
-    return {k: res[k] for k in ("status", "reason", "round", "task_id", "http_status") if k in res}
+    summary = {k: res[k] for k in ("status", "reason", "round", "task_id", "http_status", "target") if k in res}
+    if isinstance(res.get("deliveries"), dict):
+        summary["deliveries"] = {
+            name: {k: item[k] for k in ("status", "reason", "round", "task_id", "http_status", "target") if k in item}
+            for name, item in res["deliveries"].items() if isinstance(item, dict)
+        }
+    return summary
 
 
-def _pr_transport_author(ctx: Any) -> str | None:
-    """'grok' if the HTTP request came through Cloudflare, 'Dot' if it came from the local tunnel client."""
-    headers = None
+def _pr_request(ctx: Any) -> Any:
     try:
-        req = ctx.request_context.request if ctx is not None else None
-        headers = getattr(req, "headers", None)
+        return ctx.request_context.request if ctx is not None else None
     except Exception:
-        headers = None
+        return None
+
+
+def _pr_headers(ctx: Any) -> Any:
+    headers = getattr(_pr_request(ctx), "headers", None)
     if headers is None:
         try:
             headers = ctx.transport.headers if ctx is not None else None
         except Exception:
             headers = None
+    return headers
+
+
+def _pr_has_cloudflare_headers(ctx: Any) -> bool:
+    headers = _pr_headers(ctx)
     if headers is None:
-        return None
+        return False
     keys = {str(k).lower() for k in headers.keys()}
-    if keys & {"cf-ray", "cf-connecting-ip", "cf-ipcountry", "cf-visitor"}:
+    return bool(keys & {"cf-ray", "cf-connecting-ip", "cf-ipcountry", "cf-visitor"})
+
+
+def _pr_transport_author(ctx: Any) -> str | None:
+    """Return the workflow participant for this caller.
+
+    A dedicated ``muse`` API key always maps to Muse. Other authenticated
+    callers keep the existing transport behaviour: Cloudflare is Grok and a
+    local/OpenAI tunnel call is Dot.
+    """
+    scope = getattr(_pr_request(ctx), "scope", None)
+    if api_auth.authenticated_participant(scope) == "muse":
+        return "muse"
+    if _pr_headers(ctx) is None:
+        return None
+    if _pr_has_cloudflare_headers(ctx):
         return "grok"
     return "Dot"
 
@@ -2252,15 +2279,17 @@ def _pr_transport_author(ctx: Any) -> str | None:
     title="Post workflow reply",
     description=(
         "Write one reply into the AI Workflow Chat room (room_id must be 'workflow'). The reply is stored as a "
-        "room message whose author is bound to the transport, not to any parameter: calls that arrive through "
-        "the public Cloudflare hostname (simple-mcp.tnaprovider.com.au, which adds cf-ray / cf-connecting-ip) are "
-        "stored as 'AI · grok'; calls that arrive locally from the OpenAI Secure MCP Tunnel client (no Cloudflare "
-        "headers) are stored as 'AI · Dot'. text must be non-empty, at most 4096 characters, with no control characters "
+        "room message whose author is bound to the authenticated identity and transport, not to any parameter: "
+        "a dedicated muse API key is stored as 'AI · muse'; other calls through the public Cloudflare hostname "
+        "(simple-mcp.tnaprovider.com.au, which adds cf-ray / cf-connecting-ip) are stored as 'AI · grok'; other calls "
+        "that arrive locally from the OpenAI Secure MCP Tunnel client (no Cloudflare headers) are stored as 'AI · Dot'. "
+        "text must be non-empty, at most 4096 characters, with no control characters "
         "other than newline/tab. If assignment_id is given it must be an existing assignment; the stored text is "
         "prefixed 'Reply on assignment #<id>\\n' and the webhook task_id is that assignment's work id. "
-        "Assignment status is never changed. The message is shared with the other active participant. After the "
-        "write commits, the @grok outbound webhook is triggered only if the stored text mentions @grok (grok's own "
-        "messages are echo-filtered; max_rounds=5 and dedupe apply). Optional request_id makes retries idempotent: "
+        "Assignment status is never changed. The message is shared with the other active participants. After the "
+        "write commits, outbound mention webhooks are triggered for @grok and @muse mentions, each with its own "
+        "echo filter (only that agent's own messages are skipped), per-agent max_rounds=5 cap and dedupe. "
+        "Optional request_id makes retries idempotent: "
         "the same author + request_id + same stored text returns the earlier message id without writing again; "
         "reusing a request_id with different text is rejected. Returns "
         '{"id","room_id","author","assignment_id","task_id","webhook"}.'
@@ -2344,7 +2373,7 @@ def post_reply(
             if request_id is not None:
                 _PR_REQUESTS[(stored_author, request_id)] = (int(msg_id), body)
 
-        dispatch = wf._dispatch_grok(stored_author, body, msg_id, task_id=task_id)
+        dispatch = wf._dispatch_mentions(stored_author, body, msg_id, task_id=task_id)
         return _ok("post_reply", args, {
             "id": int(msg_id), "room_id": _WORKFLOW_ROOM_ID, "author": stored_author,
             "assignment_id": assignment_id, "task_id": task_id, "webhook": _pr_summary(dispatch),
@@ -2373,7 +2402,7 @@ def _gas_iso(ts: Any) -> str | None:
         "Read-only status of one AI Workflow Chat assignment. Opens workflow.sqlite with mode=ro and "
         "query_only; nothing is written. Returns assignment status, assignee label, task text (cut to 500 "
         "characters), report and question ids with timestamps, the latest review derived from room messages "
-        "('Review of assignment #<id> · ...') or null, and the number of @grok webhook deliveries for the "
+        "('Review of assignment #<id> · ...') or null, and the per-agent @grok/@muse webhook delivery counts for the "
         "assignment's task together with max_rounds (5). Report and question text is not returned."
     ),
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
@@ -2424,9 +2453,12 @@ def get_assignment_status(assignment_id: int) -> dict[str, Any]:
                         "created": _gas_iso(c["created"]),
                     }
                     break
-            count = conn.execute(
-                "SELECT count(*) FROM outbound_webhook_deliveries WHERE task_id = ?", (int(row["work_id"]),)
-            ).fetchone()[0]
+            webhook_targets = {"@grok": 0, "@muse": 0}
+            for target, target_count in conn.execute(
+                "SELECT target, count(*) FROM outbound_webhook_deliveries WHERE task_id = ? GROUP BY target", (int(row["work_id"]),)
+            ):
+                webhook_targets[str(target)] = int(target_count)
+            count = sum(webhook_targets.values())
             result = {
                 "assignment_id": int(row["id"]),
                 "task_id": int(row["work_id"]),
@@ -2437,7 +2469,7 @@ def get_assignment_status(assignment_id: int) -> dict[str, Any]:
                 "reports": reports,
                 "questions": questions,
                 "latest_review": latest_review,
-                "webhook_rounds": {"count": int(count), "max_rounds": _GAS_MAX_ROUNDS},
+                "webhook_rounds": {"count": int(count), "max_rounds": _GAS_MAX_ROUNDS, "per_agent": True, "targets": webhook_targets},
             }
             return _ok("get_assignment_status", args, result, t0)
         finally:
@@ -2575,7 +2607,7 @@ class _SrChiefByRole:
     """Participants proxy that lets Workflow.review act as the active chief without the chief's token.
 
     The chief participant token is stored only as a hash, so it cannot be recovered. The caller has
-    already been bound to the chief by transport (local / OpenAI tunnel = Dot). Every other
+    already been bound to the chief by transport (local / OpenAI tunnel = Dot, never muse or grok). Every other
     Participants method is delegated unchanged, and Workflow.review still performs all checks and writes.
     """
 
@@ -2614,9 +2646,9 @@ def _sr_latest_review(wf: Any, assignment_id: int) -> dict[str, Any] | None:
         "Chief-only: record a review of a reported AI Workflow Chat assignment through the workflow app's own "
         "Workflow.review path, which posts 'Review of assignment #<id> · <decision>' as 'AI · <chief>' and moves "
         "the assignment from 'reported' to 'reviewed' or 'needs_changes' (needs_changes lets the assignee report "
-        "again). Restricted to the chief: the caller is identified by transport exactly like post_reply, and only "
-        "calls that arrive locally or through the OpenAI Secure MCP Tunnel (no Cloudflare headers) are accepted as "
-        "Dot, the chief. Calls through the public Cloudflare hostname are treated as grok and rejected. "
+        "again). Restricted to the chief: the caller is identified exactly like post_reply, and only "
+        "non-muse calls that arrive locally or through the OpenAI Secure MCP Tunnel (no Cloudflare headers) are accepted as "
+        "Dot, the chief. Muse and grok callers are rejected. "
         "decision must be 'reviewed' or 'needs_changes'. note is optional (default text is used when omitted), "
         "at most 4096 bytes, no control characters other than newline/tab. Idempotent: repeating the same decision "
         "on an assignment already in that state returns the earlier review without writing. Any other "
@@ -2641,7 +2673,7 @@ def submit_review(
         if label != "Dot":
             return _error(
                 "submit_review", args,
-                "submit_review is restricted to the chief (Dot); this call arrived through Cloudflare and is treated as grok",
+                f"submit_review is restricted to the chief (Dot); this call is identified as {label}",
                 t0=t0,
             )
         if isinstance(assignment_id, bool) or not isinstance(assignment_id, int) or not 1 <= assignment_id <= 2**53 - 1:
@@ -2761,7 +2793,7 @@ def _wau_scan(conn: Any, assignment_id: int, since: int) -> tuple[list[dict[str,
         "Read-only watcher for one AI Workflow Chat assignment (workflow.sqlite opened mode=ro and query_only; "
         "nothing is written, no schema changes). Blocks until a new room message with id > since_id relates to "
         "the assignment: a report ('Report for assignment #N'), a question, a chief review ('Review of assignment "
-        "#N · ...'), the assignment message itself, or an @grok/@dot mention that refers to it ('Reply on "
+        "#N · ...'), the assignment message itself, or an @grok/@dot/@muse mention that refers to it ('Reply on "
         "assignment #N' or 'assignment #N' in the text); or until the assignment status changes. If since_id is "
         "omitted, watching starts at the current latest message and status. timeout_sec defaults to 20 and is "
         "clamped to 0..600, checked in 15-second slices. Transport limits: calls through the public Cloudflare "
@@ -2856,7 +2888,7 @@ def build_app() -> Any:
     """Build the authenticated, stateless, dual-era MCP HTTP application."""
     # With static API keys we intentionally do not use MCP OAuth discovery: clients
     # send the key directly. Cloudflare forwards the public Host header, so host
-    # validation is disabled when auth is enabled; the shared key remains mandatory.
+    # validation is disabled when auth is enabled; a configured key remains mandatory.
     transport_security = (
         TransportSecuritySettings(enable_dns_rebinding_protection=False)
         if _api_auth_enabled
