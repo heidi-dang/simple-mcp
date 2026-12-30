@@ -48,7 +48,7 @@ class LoopbackTaskServiceTests(unittest.TestCase):
             status,row=self.req(f"/tasks/{created['id']}","alice-token")
             self.assertEqual(status,200); self.assertEqual(row["status"],"failed")
         finally:
-            proc.terminate(); proc.wait(timeout=5)
+            proc.terminate(); proc.wait(timeout=5); proc.stdout.close()
 
 
 class LoopbackCycle2Tests(LoopbackTaskServiceTests):
@@ -131,6 +131,7 @@ class LoopbackFinalCycleTests(unittest.TestCase):
             proc.kill(); proc.wait(timeout=5)
         finally:
             if proc.poll() is None: proc.kill(); proc.wait(timeout=5)
+            proc.stdout.close()
 
 
 class LoopbackEvidenceCycleTests(LoopbackFinalCycleTests):
@@ -157,14 +158,50 @@ class LoopbackEvidenceCycleTests(LoopbackFinalCycleTests):
             self.assertEqual(proc.returncode,-9)
         finally:
             if proc.poll() is None: proc.kill(); proc.wait(timeout=5)
+            proc.stdout.close()
         proc=subprocess.Popen([sys.executable,"-B",str(Path(svc.__file__)),str(self.db),"0"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=env)
         try:
             self.base=f"http://127.0.0.1:{int(proc.stdout.readline())}"
             self.assertEqual(self.req(f"/tasks/{abandoned['id']}","alice-token")[1]["status"],"failed")
             self.assertEqual(self.req(f"/tasks/{expired['id']}","alice-token")[0],404)
         finally:
-            proc.terminate(); proc.wait(timeout=5)
+            proc.terminate(); proc.wait(timeout=5); proc.stdout.close()
         conn=sqlite3.connect(self.db)
         self.assertIsNone(conn.execute("SELECT id FROM tasks WHERE id=?",(expired["id"],)).fetchone())
         events={r[0] for r in conn.execute("SELECT event FROM audit")}; conn.close()
         self.assertTrue({"created","updated","retrieved","denied"} <= events)
+
+
+class LoopbackFinalEvidenceTests(LoopbackFinalCycleTests):
+    def test_create_in_first_process_kill_restart_startup_audit_and_simultaneous_bound(self):
+        self.server.shutdown(); self.server.server_close()
+        env={**os.environ,"TASK_SERVICE_ENABLED":"1"}
+        proc=subprocess.Popen([sys.executable,"-B",str(Path(svc.__file__)),str(self.db),"0"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=env)
+        try:
+            self.base=f"http://127.0.0.1:{int(proc.stdout.readline())}"
+            status,active=self.req("/tasks","alice-token",{"title":"active-in-first"}); self.assertEqual(status,201)
+            status,expired=self.req("/tasks","alice-token",{"title":"expired-in-first"}); self.assertEqual(status,201)
+            conn=sqlite3.connect(self.db); conn.execute("UPDATE tasks SET expires=? WHERE id=?",(int(time.time())-1,expired["id"])); conn.commit(); conn.close()
+            proc.kill(); proc.wait(timeout=5); self.assertEqual(proc.returncode,-9)
+        finally:
+            if proc.poll() is None: proc.kill(); proc.wait(timeout=5)
+            proc.stdout.close()
+            if proc.stdout: proc.stdout.close()
+        proc=subprocess.Popen([sys.executable,"-B",str(Path(svc.__file__)),str(self.db),"0"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=env)
+        try:
+            self.base=f"http://127.0.0.1:{int(proc.stdout.readline())}"
+            self.assertEqual(self.req(f"/tasks/{active['id']}","alice-token")[1]["status"],"failed")
+            self.assertEqual(self.req(f"/tasks/{expired['id']}","alice-token")[0],404)
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=10) as pool:
+                codes=list(pool.map(lambda i:self.req("/tasks","alice-token",{"title":f"sim-{i}"})[0],range(10)))
+            self.assertEqual(codes.count(201),svc.MAX_ACTIVE)
+            self.assertEqual(codes.count(429),10-svc.MAX_ACTIVE)
+        finally:
+            proc.terminate(); proc.wait(timeout=5); proc.stdout.close()
+            if proc.stdout: proc.stdout.close()
+        conn=sqlite3.connect(self.db)
+        self.assertIsNone(conn.execute("SELECT id FROM tasks WHERE id=?",(expired["id"],)).fetchone())
+        self.assertEqual(conn.execute("SELECT status FROM tasks WHERE id=?",(active["id"],)).fetchone()[0],"failed")
+        events={r[0] for r in conn.execute("SELECT event FROM audit")}; conn.close()
+        self.assertTrue({"expired_cleanup","abandoned_terminalized","created","retrieved","denied"} <= events)

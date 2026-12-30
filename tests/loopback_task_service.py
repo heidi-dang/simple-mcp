@@ -18,9 +18,13 @@ class Service:
         CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, event TEXT NOT NULL, caller_hash TEXT NOT NULL, task_hash TEXT NOT NULL, created INTEGER NOT NULL);
         """)
         now=int(time.time())
+        expired=db.execute("SELECT id,owner FROM tasks WHERE expires<=?",(now,)).fetchall()
+        abandoned=db.execute("SELECT id,owner FROM tasks WHERE expires>? AND status='working'",(now,)).fetchall()
         db.execute("DELETE FROM tasks WHERE expires<=?",(now,))
         db.execute("UPDATE tasks SET status='failed' WHERE status='working'")
         db.commit(); db.close()
+        for row in expired: self.audit("expired_cleanup",row["owner"],row["id"])
+        for row in abandoned: self.audit("abandoned_terminalized",row["owner"],row["id"])
     def db(self):
         db=sqlite3.connect(self.db_path); db.row_factory=sqlite3.Row; return db
     def audit(self,event,caller,task=""):

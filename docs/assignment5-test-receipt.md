@@ -28,3 +28,11 @@
 - Ordinary HTTP rate accumulation, SIGKILL termination/restart of disposable non-executing process, direct disposable DB expired-row removal, and audit coverage are asserted.
 - No release activation; actual MCP execution remains no-go/unqualified.
 - New revision: 144 declaration occurrences including async tests, 149 collected executions, 5 inherited repeats. Loopback 13/13; full 149/149; exit 0.
+
+## Final narrow evidence pass
+
+- Active benign metadata created in first disposable HTTP process, SIGKILLed, restarted same DB: abandoned terminalized failed, expired row removed, startup audit events `expired_cleanup` and `abandoned_terminalized` asserted.
+- Simultaneous synthetic HTTP creates bounded by active limit; subprocess pipes closed.
+- Full sanitized loopback and full-suite runner stdout preserved in docs.
+- Scope limit: non-executing harness only; no real MCP executor/integration/activation.
+- Final inventory: 145 declarations + 7 inherited repeats = 152 collected. Loopback 16/16; full 152/152; both exit 0; no ResourceWarning in loopback output.
