@@ -1,4 +1,4 @@
-"""submit_review: chief-only review of a reported workflow assignment, on a DB copy only."""
+"""submit_review: chief-only review of a reported workflow assignment, on a standalone fixture DB."""
 
 from __future__ import annotations
 
@@ -12,12 +12,13 @@ import unittest
 from pathlib import Path
 
 import test_mcp_protocol as base
+import workflow_fixture
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 import server  # noqa: E402
 
-LIVE_DB = Path("/home/asus/Workspace/ai-workflow-chat/workflow.sqlite")
+FIXTURE_SOURCE = Path("/standalone-fixture-source-is-ignored")
 APP_DIR = "/home/asus/Workspace/ai-workflow-chat"
 
 
@@ -38,11 +39,7 @@ MUSE = ctx_with(
 
 
 def backup(src: Path, dst: Path) -> None:
-    s = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
-    d = sqlite3.connect(dst)
-    s.backup(d)
-    d.close()
-    s.close()
+    workflow_fixture.fixture_backup(src, dst)
 
 
 def q(db: Path, sql: str, args=()):
@@ -56,14 +53,8 @@ def q(db: Path, sql: str, args=()):
 class SubmitReviewTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="submit-review-")
-        self.db = Path(self.tmp.name) / "workflow-copy.sqlite"
-        backup(LIVE_DB, self.db)
-        # Normalize only the disposable copy: the live assignment may already
-        # have been reviewed by Dot before this test suite runs.
-        conn = sqlite3.connect(self.db)
-        conn.execute("UPDATE work_assignments SET status='reported' WHERE id=2")
-        conn.commit()
-        conn.close()
+        self.db = Path(self.tmp.name) / "workflow-fixture.sqlite"
+        backup(FIXTURE_SOURCE, self.db)
         self._saved_db = server._WORKFLOW_DB
         server._WORKFLOW_DB = self.db
         server._PR_STATE.update(path=None, room=None, wf=None)
@@ -231,17 +222,13 @@ class SubmitReviewTests(unittest.TestCase):
 
 
 class SubmitReviewHttpTests(base.ProtocolAssertions, unittest.TestCase):
-    """Over HTTP on an isolated server whose workflow DB is a copy."""
+    """Over HTTP on an isolated server whose workflow DB is a standalone fixture."""
 
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory(prefix="submit-review-http-")
-        cls.db = Path(cls.tmp.name) / "workflow-copy.sqlite"
-        backup(LIVE_DB, cls.db)
-        conn = sqlite3.connect(cls.db)
-        conn.execute("UPDATE work_assignments SET status='reported' WHERE id=2")
-        conn.commit()
-        conn.close()
+        cls.db = Path(cls.tmp.name) / "workflow-fixture.sqlite"
+        backup(FIXTURE_SOURCE, cls.db)
         original_popen = base.subprocess.Popen
 
         def popen(command, *a, **kw):

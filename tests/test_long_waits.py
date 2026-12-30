@@ -1,4 +1,4 @@
-"""Long waits: wait_for_mention cap/transport limits and wait_for_assignment_update, on DB copies only."""
+"""Long waits: wait_for_mention cap/transport limits and wait_for_assignment_update, on standalone fixture DBs."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 
 import test_mcp_protocol as base
-import workflow_fixture  # noqa: E402  (installs the isolated fixture for test_submit_review too)
-from test_submit_review import DOT, GROK, LIVE_DB, q
+import workflow_fixture
+from test_submit_review import DOT, GROK, FIXTURE_SOURCE, q
 
 backup = workflow_fixture.fixture_backup
 
@@ -22,11 +22,11 @@ sys.path.insert(0, str(REPO))
 import server  # noqa: E402
 
 
-class _CopyDbCase(unittest.TestCase):
+class _FixtureDbCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="long-wait-")
-        self.db = Path(self.tmp.name) / "workflow-copy.sqlite"
-        backup(LIVE_DB, self.db)
+        self.db = Path(self.tmp.name) / "workflow-fixture.sqlite"
+        backup(FIXTURE_SOURCE, self.db)
         self._saved = server._WORKFLOW_DB
         server._WORKFLOW_DB = self.db
         self.max_id = q(self.db, "SELECT COALESCE(MAX(id),0) FROM messages")[0][0]
@@ -74,7 +74,7 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(server._wfm_budget(20, GROK), (20, 20, False))
 
 
-class MentionWaitTests(_CopyDbCase):
+class MentionWaitTests(_FixtureDbCase):
     def test_timeout_returns_timed_out_and_next_since_id(self):
         res = server.wait_for_mention(self.max_id, 1, ctx=DOT)
         self.assertTrue(res["timed_out"], res)
@@ -121,7 +121,7 @@ class MentionWaitTests(_CopyDbCase):
         self.assertGreaterEqual(elapsed, 2.8)
 
 
-class AssignmentWaitTests(_CopyDbCase):
+class AssignmentWaitTests(_FixtureDbCase):
     def test_timeout_path(self):
         res = server.wait_for_assignment_update(2, self.max_id, 1, ctx=DOT)
         self.assertTrue(res["timed_out"], res)
@@ -204,8 +204,8 @@ class LongWaitHttpTests(base.ProtocolAssertions, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory(prefix="long-wait-http-")
-        cls.db = Path(cls.tmp.name) / "workflow-copy.sqlite"
-        backup(LIVE_DB, cls.db)
+        cls.db = Path(cls.tmp.name) / "workflow-fixture.sqlite"
+        backup(FIXTURE_SOURCE, cls.db)
         original_popen = base.subprocess.Popen
 
         def popen(command, *a, **kw):

@@ -16,9 +16,8 @@ Branch: `feat/mcp-2026-07-28-stateless-discover`. Nothing on this branch has bee
 
 ## Task 5: isolated test fixture
 
-- `tests/workflow_fixture.py` copies the live `workflow.sqlite` read-only with sqlite3's backup API and then sets assignment 2 to `reported` on the disposable copy.
-- `tests/test_long_waits.py` uses `workflow_fixture.fixture_backup`. Importing `workflow_fixture` also points `test_submit_review.backup` at the same fixture, so `tests/test_submit_review.py` did not need editing.
-- Muse's Task 5 handoff commit (`1d8694b`) also normalizes disposable submit-review DB copies directly, so that file no longer depends only on the full-suite fixture hook.
+- Assignment #3 cleanup replaced the live-copy fixture with a standalone fixture: `tests/workflow_fixture.py` now builds a disposable SQLite database from scratch with Dot/grok/muse participants, assignments, messages, and webhook tables. It never opens or copies live `workflow.sqlite`, and test results no longer depend on live assignment state.
+- `tests/test_long_waits.py` and `tests/test_submit_review.py` both build that standalone fixture directly, including when run on their own.
 
 ## Test results (Task 5)
 
@@ -40,5 +39,6 @@ The failures came from assignment 2 being `needs_changes` in the live DB, not fr
 
 - `568f5e7` was deployed to live port 8765 at 22:36 AEDT on 2026-12-30.
 - Task 4 (`5a6c7db`) is not deployed: `mcp_tasks_ext.py` is not present in `/home/asus/.local/share/local-mcp/`.
-- Live 8765 carries the Muse auth/identity and mention-handling changes from `1d8694b`, without the Task 4 tasks extension. Ports 8765 and 8766 were reloaded cleanly on 2026-12-30 and verified healthy after the webhook fix.
+- Live 8765 carries the Muse auth/identity, mention-handling, formal-report, and assignment-creation changes, without the Task 4 tasks extension (`mcp_tasks_ext.py` is absent live).
+- Assignment #3 read-only verification on 2026-12-31 found both services active on loopback, 8765 `/healthz` returning HTTP 200, and 8766 root returning HTTP 200. The signed Muse receiver is `POST /api/muse-webhook`; generic 8766 health paths returned 404 before the Assignment #3 health-route code change, which was committed without deploying or restarting live services.
 
