@@ -50,10 +50,11 @@ def legacy(method: str = "tools/list", **params):
 
 
 class IsolatedServer:
-    def __init__(self, authenticated: bool, *, cache=MISSING, fixtures=False):
+    def __init__(self, authenticated: bool, *, cache=MISSING, fixtures=False, extra_keys=0):
         self.tmp = tempfile.TemporaryDirectory(prefix="simple-mcp-protocol-")
         self.home = Path(self.tmp.name)
         self.key = secrets.token_urlsafe(32)
+        self.extra_keys = [secrets.token_urlsafe(32) for _ in range(extra_keys)]
         self.proc = None
         try:
             while True:
@@ -72,7 +73,10 @@ class IsolatedServer:
                 (config_dir / "auth.json").write_text(
                     json.dumps({
                         "enabled": True,
-                        "keys": [{"name": "test", "sha256": hashlib.sha256(self.key.encode()).hexdigest()}],
+                        "keys": [
+                            {"name": f"test{i}", "sha256": hashlib.sha256(key.encode()).hexdigest()}
+                            for i, key in enumerate([self.key, *self.extra_keys])
+                        ],
                     }),
                     encoding="utf-8",
                 )

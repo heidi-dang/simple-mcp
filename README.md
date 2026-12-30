@@ -141,6 +141,7 @@ journalctl --user -u local-mcp.service -f
 | `wait_for_task` | Wait up to 60 seconds for a background task to finish |
 | `cancel_task` | Terminate a running background task (SIGTERM then SIGKILL) |
 | `list_tasks` | List recent tasks, optionally filtered by status |
+| `ask_user` | Ask the human a question (optional choices, optional client roots) via MCP `2026-07-28` multi round-trip requests; see [Multi round-trip requests](#multi-round-trip-requests-mrtr) |
 
 Example calls once connected:
 
@@ -277,6 +278,51 @@ non-negative integer. `cacheScope` must be `"private"` or `"public"`; use
 `"public"` only for results that every caller may see. Invalid cache configuration
 prevents startup. Results of multi-round-trip retries always use `ttlMs: 0` and
 `cacheScope: "private"`.
+
+### Multi round-trip requests (MRTR)
+
+Protocol `2026-07-28` removes server-to-client requests; a server that needs input
+answers the original request with an interim result and the client retries it
+(spec: `basic/patterns/mrtr`). The `ask_user` tool uses this to ask the human a
+question through the client:
+
+1. `tools/call ask_user {"question": "...", "choices": [...]?, "include_roots": false}`
+   returns `{"resultType": "input_required", "inputRequests": {...}, "requestState": "v1...."}`.
+   `inputRequests.answer` is an `elicitation/create` form (one string field `answer`,
+   an enum when `choices` is given); `inputRequests.roots` is `roots/list` when
+   `include_roots` is true.
+2. The client retries the same tool and arguments with a new JSON-RPC id, adding
+   `params.inputResponses` (keyed like `inputRequests`: an `ElicitResult` for `answer`, a
+   `ListRootsResult` for `roots`) and the exact `params.requestState`. Routing headers
+   and authentication apply to every retry.
+3. The final result is `resultType: "complete"` with
+   `{"ok": true, "action": "accept"|"decline"|"cancel", "answer"?, "roots"?, "rounds"}`.
+
+Behaviour and errors:
+
+- **Stateless:** no server-side session. `requestState` carries the round number,
+  the keys asked and answers collected so far. MCP SDK 2.4.1 encrypts it with
+  AES-256-GCM and binds it to the tool name, a digest of the arguments, a 10-minute
+  expiry, the server name, and (in `mcp_mrtr.py`) a SHA-256 of the presented API key.
+  Tampered, expired, replayed (other arguments, tool or key) or pre-restart state
+  returns `-32602 "Invalid or expired requestState"` before the tool runs.
+- **Malformed `inputResponses`** (not an object, a value that is not a valid
+  `ElicitResult`/`ListRootsResult`/`CreateMessageResult`) returns the SDK's `-32602`. A
+  response of the wrong type for its key, an accepted elicitation without a string
+  `content.answer`, an answer outside `choices` or over 4000 characters returns `-32602`
+  `"Invalid inputResponses"` with `data: {"reason": "invalid_input_responses", "key", "detail"}`.
+- **Missing responses** are asked for again (new `input_required` for the missing keys
+  only, as the spec recommends), for at most 5 rounds; then the tool returns
+  `{"ok": false}`. Unknown response keys are ignored, as are `inputResponses` sent without
+  `requestState` (the first round starts).
+- **Capabilities:** the client must declare `elicitation` (form) and, for
+  `include_roots`, `roots` in `_meta` client capabilities; otherwise the tool returns
+  `{"ok": false}` without sending input requests.
+- **Legacy clients** are unchanged: they never receive `input_required`; `ask_user`
+  returns an `{"ok": false}` result explaining it needs `2026-07-28`. Other tools ignore
+  `inputResponses` in both eras.
+- The state key is generated per process, so in-flight rounds do not survive a
+  restart; the client restarts the request.
 
 
 ### ChatGPT / OpenAI Secure MCP Tunnel (optional)
@@ -640,7 +686,7 @@ Manual start without systemd:
 ## Development & testing
 
 ```bash
-python3 -m py_compile server.py security.py api_auth.py mcp_protocol.py tasks.py rootfs.py terminals.py projects.py mcpctl test_tools.py check-tunnel-env tests/*.py
+python3 -m py_compile server.py security.py api_auth.py mcp_protocol.py mcp_mrtr.py tasks.py rootfs.py terminals.py projects.py mcpctl test_tools.py check-tunnel-env tests/*.py
 bash -n install.sh uninstall.sh cloudflared-run
 ~/.local/share/local-mcp/venv/bin/python -m pip install --require-hashes -r requirements.txt
 ~/.local/share/local-mcp/venv/bin/python -m unittest discover -s tests -v
@@ -650,8 +696,8 @@ bash -n install.sh uninstall.sh cloudflared-run
 CI runs the same dependency installation, syntax checks, and test suite on Python 3.12 via
 `.github/workflows/ci.yml`.
 
-The automated `tests/` suite covers `2026-07-28` discovery, modern and legacy MCP tool calls, all 28
-tools, task idempotency, rolling-tail output, restart adoption, whole-cgroup killing of escaped
+The automated `tests/` suite covers `2026-07-28` discovery, modern and legacy MCP tool calls, all 32
+tools, multi round-trip requests (`ask_user`), task idempotency, rolling-tail output, restart adoption, whole-cgroup killing of escaped
 children, static Bearer/API-key auth (401 challenges for missing/wrong keys, no OAuth metadata
 bypass, public host header, authenticated MCP session), and the Cloudflare launcher. It uses isolated
 temporary `HOME` directories and does not touch your live config/state.

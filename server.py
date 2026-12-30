@@ -32,6 +32,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import api_auth
+import mcp_mrtr
 import mcp_protocol
 import projects
 import security
@@ -40,7 +41,9 @@ import terminals
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.context import Context
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.shared.exceptions import MCPError
 from mcp.types import ToolAnnotations
+from mcp_types import InputRequiredResult
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -73,6 +76,8 @@ server = MCPServer(
         "opencode_task can delegate development tasks asynchronously."
     ),
     version=VERSION,
+    # Multi round-trip requestState is sealed (AES-256-GCM) and bound to the API key.
+    request_state_security=mcp_mrtr.request_state_security(),
 )
 
 
@@ -2395,6 +2400,125 @@ def get_assignment_status(assignment_id: int) -> dict[str, Any]:
             conn.close()
     except Exception as exc:
         return _error("get_assignment_status", args, f"{type(exc).__name__}: {exc}", t0=t0)
+
+
+def _ask_user_args_error(question: Any, choices: Any) -> str | None:
+    if not isinstance(question, str) or not question.strip():
+        return "question must be a non-empty string"
+    if len(question) > mcp_mrtr.MAX_QUESTION_CHARS:
+        return f"question must be at most {mcp_mrtr.MAX_QUESTION_CHARS} characters"
+    if choices is not None:
+        if not isinstance(choices, list) or not 1 <= len(choices) <= mcp_mrtr.MAX_CHOICES:
+            return f"choices must be a list of 1-{mcp_mrtr.MAX_CHOICES} strings"
+        if any(not isinstance(c, str) or not c or len(c) > mcp_mrtr.MAX_CHOICE_CHARS for c in choices):
+            return f"each choice must be a non-empty string of at most {mcp_mrtr.MAX_CHOICE_CHARS} characters"
+        if len(set(choices)) != len(choices):
+            return "choices must be unique"
+    return None
+
+
+@server.tool(
+    title="Ask the user",
+    description=(
+        "Ask the human user a question through the client and return the answer. Requires MCP protocol "
+        "2026-07-28: the first call returns resultType 'input_required' with inputRequests.answer (an "
+        "elicitation/create form whose schema has one string field 'answer', restricted to choices if given) "
+        "and, when include_roots=true, inputRequests.roots (roots/list). Retry the same call (same name and "
+        "arguments, new JSON-RPC id) with params.inputResponses keyed the same way and the exact "
+        "params.requestState you received. Missing responses are asked for again (at most 5 rounds); malformed "
+        "responses return JSON-RPC -32602. The client must declare the elicitation (form) capability, and roots "
+        "when include_roots=true. Legacy-protocol clients get an error result. Returns "
+        '{"ok","action","answer"?,"roots"?,"rounds"}; action is accept, decline or cancel.'
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False, idempotentHint=True),
+)
+def ask_user(
+    question: str,
+    choices: list[str] | None = None,
+    include_roots: bool = False,
+    ctx: Context | None = None,
+) -> dict[str, Any] | InputRequiredResult:
+    t0 = time.monotonic()
+    # Audit sizes only: questions and answers can be private user data.
+    args: dict[str, Any] = {
+        "question_chars": len(question) if isinstance(question, str) else None,
+        "choices": len(choices) if isinstance(choices, list) else None,
+        "include_roots": include_roots,
+    }
+    try:
+        security.check_emergency_stop()
+        problem = _ask_user_args_error(question, choices)
+        if problem is not None:
+            return _error("ask_user", args, problem, t0=t0)
+        if ctx is None or not mcp_mrtr.is_modern(ctx.protocol_version):
+            return _error(
+                "ask_user", args,
+                "ask_user needs MCP protocol 2026-07-28 (multi round-trip requests); legacy clients "
+                "cannot answer input requests over stateless HTTP",
+                t0=t0,
+            )
+        caps = ctx.client_capabilities
+        if not mcp_mrtr.supports_form_elicitation(caps):
+            return _error("ask_user", args, "client did not declare the elicitation (form) capability", t0=t0)
+        if include_roots and not mcp_mrtr.supports_roots(caps):
+            return _error("ask_user", args, "include_roots=true but the client did not declare the roots capability", t0=t0)
+
+        wanted = [mcp_mrtr.ANSWER_KEY] + ([mcp_mrtr.ROOTS_KEY] if include_roots else [])
+        round_ = 0
+        asked: list[str] = []
+        collected: dict[str, Any] = {}
+        responses: dict[str, Any] = {}
+        if ctx.request_state is not None:
+            # The SDK has already verified the sealed state (integrity, expiry,
+            # tool + arguments binding, principal) before this body runs.
+            state = mcp_mrtr.decode_state(ctx.request_state, "ask_user")
+            round_, asked, collected = state["round"], state["asked"], state["collected"]
+            responses = dict(ctx.input_responses or {})
+        # Without requestState, inputResponses are not answers to anything this
+        # server asked, so they are ignored and the first round starts.
+        for key in asked:
+            if key not in responses:
+                continue
+            if key == mcp_mrtr.ANSWER_KEY:
+                collected[key] = mcp_mrtr.parse_answer(responses[key], choices)
+            else:
+                collected[key] = mcp_mrtr.parse_roots(responses[key])
+
+        answer = collected.get(mcp_mrtr.ANSWER_KEY)
+        declined = answer is not None and answer["action"] != "accept"
+        missing = [] if declined else [key for key in wanted if key not in collected]
+        if missing:
+            if round_ >= mcp_mrtr.MAX_ROUNDS:
+                return _error(
+                    "ask_user", args,
+                    f"required input ({', '.join(missing)}) was not provided after {mcp_mrtr.MAX_ROUNDS} rounds",
+                    t0=t0,
+                )
+            requests = {
+                key: (
+                    mcp_mrtr.elicitation_request(question, choices)
+                    if key == mcp_mrtr.ANSWER_KEY
+                    else mcp_mrtr.roots_request()
+                )
+                for key in missing
+            }
+            security.audit("ask_user", args, "allow", "input_required", ",".join(missing), int((time.monotonic() - t0) * 1000))
+            return mcp_mrtr.input_required(
+                requests, mcp_mrtr.encode_state("ask_user", round_ + 1, missing, collected)
+            )
+
+        result: dict[str, Any] = {"ok": True, "action": answer["action"], "rounds": round_ + 1}
+        if "answer" in answer:
+            result["answer"] = answer["answer"]
+        if not declined and mcp_mrtr.ROOTS_KEY in collected:
+            result["roots"] = collected[mcp_mrtr.ROOTS_KEY]
+        return _ok("ask_user", args, result, t0)
+    except MCPError as exc:
+        # Protocol errors (malformed inputResponses) go back as JSON-RPC errors.
+        security.audit("ask_user", args, "denied", "error", str(exc), int((time.monotonic() - t0) * 1000))
+        raise
+    except Exception as exc:
+        return _error("ask_user", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 def main() -> None:
     import uvicorn
