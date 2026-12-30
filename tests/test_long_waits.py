@@ -237,10 +237,10 @@ class LongWaitHttpTests(base.ProtocolAssertions, unittest.TestCase):
         self.assertEqual(status, 200, body)
         return body["result"]["structuredContent"]
 
-    def test_tool_count_is_36(self):
+    def test_tool_count_is_37(self):
         status, _, body = self.post(base.envelope("tools/list"))
         tools = body["result"]["tools"]
-        self.assertEqual(len(tools), 36)
+        self.assertEqual(len(tools), 37)
         names = {t["name"] for t in tools}
         self.assertIn("wait_for_assignment_update", names)
         tool = next(t for t in tools if t["name"] == "wait_for_assignment_update")

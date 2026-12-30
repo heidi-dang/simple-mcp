@@ -2226,7 +2226,7 @@ def wait_for_mention(since_id: int = 0, timeout_sec: int = _WFM_DEFAULT_TIMEOUT,
 
 
 # --- post_reply: minimal write of a participant reply into the AI Workflow Chat room ---
-_WORKFLOW_APP_DIR = "/home/asus/Workspace/ai-workflow-chat"
+_WORKFLOW_APP_DIR = os.environ.get("WORKFLOW_APP_DIR", "/home/asus/Workspace/ai-workflow-chat")
 _PR_AUTHORS = {"Dot": "AI · Dot", "grok": "AI · grok", "muse": "AI · muse"}
 _PR_STATE: dict[str, Any] = {"path": None, "room": None, "wf": None}
 _PR_LOCK = threading.Lock()
