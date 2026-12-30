@@ -13,6 +13,7 @@ SYSTEMD_DIR="$HOME/.config/systemd/user"
 BIN_DIR="$HOME/.local/bin"
 NO_SERVICE=0
 WANT_TUNNEL=0
+WANT_CLOUDFLARE=0
 TMP_DIR=""
 VENV_STAGE=""
 
@@ -27,6 +28,7 @@ Usage:
 Options:
   --no-service          Install files/venv/config only; do not touch systemd
   --tunnel              Install the optional OpenAI tunnel unit when tunnel-client exists
+  --cloudflare          Install the optional Cloudflare tunnel unit for a public endpoint
   --install-dir PATH    Install directory (default: ~/.local/share/local-mcp)
   --branch NAME         Git branch to download when run via curl (default: main)
   -h, --help            Show this help
@@ -55,6 +57,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --no-service) NO_SERVICE=1 ;;
     --tunnel) WANT_TUNNEL=1 ;;
+    --cloudflare) WANT_CLOUDFLARE=1 ;;
     --install-dir) shift; INSTALL_DIR="${1:?--install-dir requires a path}" ;;
     --branch) shift; BRANCH="${1:?--branch requires a name}" ;;
     -h|--help) usage; exit 0 ;;
@@ -306,8 +309,10 @@ for spec in \
   "terminals.py:0644" \
   "projects.py:0644" \
   "rootfs.py:0755" \
+  "github_oauth.py:0644" \
   "mcpctl:0755" \
   "check-tunnel-env:0755" \
+  "cloudflared-run:0755" \
   "requirements.txt:0644" \
   "test_tools.py:0755"; do
   name="${spec%%:*}"
@@ -323,9 +328,10 @@ done
 ln -sf "$INSTALL_DIR/mcpctl" "$BIN_DIR/mcpctl" || die "failed to link mcpctl"
 
 "$VENV_DIR/bin/python" -m py_compile \
-  "$INSTALL_DIR/server.py" "$INSTALL_DIR/security.py" "$INSTALL_DIR/tasks.py" \
-  "$INSTALL_DIR/terminals.py" "$INSTALL_DIR/projects.py" "$INSTALL_DIR/rootfs.py" \
-  "$INSTALL_DIR/mcpctl" "$INSTALL_DIR/check-tunnel-env" "$INSTALL_DIR/test_tools.py" \
+  "$INSTALL_DIR/server.py" "$INSTALL_DIR/security.py" "$INSTALL_DIR/github_oauth.py" \
+  "$INSTALL_DIR/tasks.py" "$INSTALL_DIR/terminals.py" "$INSTALL_DIR/projects.py" \
+  "$INSTALL_DIR/rootfs.py" "$INSTALL_DIR/mcpctl" "$INSTALL_DIR/check-tunnel-env" \
+  "$INSTALL_DIR/test_tools.py" \
   || die "installed Python files failed syntax verification"
 printf '%s\n' "$INSTALL_DIR" > "$STATE_DIR/install-dir"
 chmod 600 "$STATE_DIR/install-dir" 2>/dev/null || true
@@ -393,6 +399,17 @@ if [ "$NO_SERVICE" -eq 0 ]; then
       fi
     fi
 
+    CLOUDFLARE_READY=0
+    if [ "$WANT_CLOUDFLARE" -eq 1 ]; then
+      if [ -x "$HOME/.local/bin/cloudflared" ] || command -v cloudflared >/dev/null 2>&1; then
+        render_unit "$SRC_DIR/systemd/local-mcp-cloudflare.service" "$SYSTEMD_DIR/local-mcp-cloudflare.service" \
+          || die "failed to render local-mcp-cloudflare.service"
+        CLOUDFLARE_READY=1
+      else
+        echo "Note: --cloudflare requested but cloudflared is not installed; skipping Cloudflare tunnel unit."
+      fi
+    fi
+
     systemctl --user daemon-reload || die "systemctl --user daemon-reload failed"
     systemctl --user enable local-mcp.service >/dev/null 2>&1 || echo "Warning: could not enable local-mcp.service" >&2
     if ! systemctl --user restart local-mcp.service; then
@@ -411,6 +428,14 @@ if [ "$NO_SERVICE" -eq 0 ]; then
       systemctl --user enable local-mcp-tunnel.service >/dev/null 2>&1 || echo "Warning: could not enable local-mcp-tunnel.service" >&2
       if ! systemctl --user restart local-mcp-tunnel.service; then
         echo "Warning: local-mcp-tunnel.service failed to restart; check mcpctl configure-tunnel and journalctl --user -u local-mcp-tunnel.service" >&2
+      fi
+    fi
+    if [ "$CLOUDFLARE_READY" -eq 1 ]; then
+      systemctl --user enable local-mcp-cloudflare.service >/dev/null 2>&1 || echo "Warning: could not enable local-mcp-cloudflare.service" >&2
+      if [ -f "$STATE_DIR/cloudflare-ready" ]; then
+        if ! systemctl --user restart local-mcp-cloudflare.service; then
+          echo "Warning: local-mcp-cloudflare.service failed to restart; check mcpctl configure-cloudflare and journalctl --user -u local-mcp-cloudflare.service" >&2
+        fi
       fi
     fi
   fi
@@ -443,4 +468,8 @@ echo
 echo "Optional ChatGPT/OpenAI tunnel:"
 echo "  1. Install tunnel-client at ~/.local/bin/tunnel-client"
 echo "  2. Run: $INSTALL_DIR/mcpctl configure-tunnel"
+echo
+echo "Optional Cloudflare public endpoint + GitHub OAuth:"
+echo "  1. Install cloudflared and re-run with --cloudflare, then: $INSTALL_DIR/mcpctl configure-cloudflare"
+echo "  2. Create a GitHub OAuth App and run: $INSTALL_DIR/mcpctl configure-github-oauth"
 echo "See the README for details: https://github.com/heidi-dang/simple-mcp"

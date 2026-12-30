@@ -1,0 +1,17 @@
+[Unit]
+Description=Cloudflare Tunnel for Simple MCP public endpoint (outbound only)
+After=local-mcp.service network-online.target
+Wants=network-online.target
+Requires=local-mcp.service
+ConditionPathExists=%h/.local/state/local-mcp/cloudflare-ready
+
+[Service]
+Type=simple
+EnvironmentFile=-%h/.config/local-mcp/cloudflare.env
+ExecStart=%h/.local/share/local-mcp/cloudflared-run
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=default.target

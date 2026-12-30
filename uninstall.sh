@@ -15,7 +15,7 @@ while [ $# -gt 0 ]; do
     --purge) PURGE=1 ;;
     -h|--help)
       echo "Usage: ./uninstall.sh [--purge]"
-      echo "  --purge  Also remove config, tunnel credentials, and audit/task state"
+      echo "  --purge  Also remove config, tunnel/OAuth credentials, and audit/task state"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -40,7 +40,7 @@ if [ "$INSTALL_DIR" = "/" ] || [ "$INSTALL_DIR" = "$HOME" ] || [ -z "$INSTALL_DI
 fi
 
 if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
-  systemctl --user disable --now local-mcp-tunnel.service local-mcp.service >/dev/null 2>&1 || true
+  systemctl --user disable --now local-mcp-cloudflare.service local-mcp-tunnel.service local-mcp.service >/dev/null 2>&1 || true
   # Newer task runners live in their own transient scopes and survive service
   # stop, so terminate and collect them before deleting state.
   while IFS= read -r unit; do
@@ -48,7 +48,7 @@ if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/d
     systemctl --user kill --kill-whom=all --signal=SIGKILL "$unit" >/dev/null 2>&1 || true
     systemctl --user stop "$unit" >/dev/null 2>&1 || true
   done < <(systemctl --user list-units --all --plain --no-legend 'local-mcp-task*.scope' 2>/dev/null | awk '{print $1}' | sort -u || true)
-  rm -f "$SYSTEMD_DIR/local-mcp.service" "$SYSTEMD_DIR/local-mcp-tunnel.service"
+  rm -f "$SYSTEMD_DIR/local-mcp.service" "$SYSTEMD_DIR/local-mcp-tunnel.service" "$SYSTEMD_DIR/local-mcp-cloudflare.service"
   systemctl --user daemon-reload >/dev/null 2>&1 || true
 fi
 

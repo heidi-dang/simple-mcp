@@ -31,14 +31,17 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import github_oauth
 import projects
 import security
 import tasks
 import terminals
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 ROOTFS_VERSION = "2.0.0"
 ROOTFS_HELPER = Path(__file__).resolve().parent / "rootfs.py"
 ROOTFS_SOCKET = security.STATE / "rootfs.sock"
@@ -47,6 +50,12 @@ ROOTFS_LOG = security.STATE / "rootfs-daemon.log"
 security.ensure_state_dirs()
 CFG = security.load_config()
 tasks.init_registry()
+
+try:
+    _github_oauth = github_oauth.load_github_oauth()
+except github_oauth.OAuthConfigError as exc:
+    raise SystemExit(f"GitHub OAuth configuration error ({github_oauth.AUTH_CONFIG_PATH}): {exc}") from exc
+_oauth_settings, _oauth_provider = _github_oauth if _github_oauth is not None else (None, None)
 
 server = MCPServer(
     "local-dev-mcp",
@@ -61,7 +70,31 @@ server = MCPServer(
         "opencode_task can delegate development tasks asynchronously."
     ),
     version=VERSION,
+    **(
+        {"auth": _oauth_settings, "auth_server_provider": _oauth_provider}
+        if _oauth_provider is not None
+        else {}
+    ),
 )
+
+
+@server.custom_route("/healthz", methods=["GET"])
+async def healthz(request: Request) -> JSONResponse:
+    return JSONResponse(
+        {
+            "ok": True,
+            "service": "local-dev-mcp",
+            "version": VERSION,
+            "auth": "github_oauth" if _oauth_provider is not None else "none",
+        }
+    )
+
+
+if _oauth_provider is not None:
+
+    @server.custom_route("/auth/github/callback", methods=["GET"])
+    async def auth_github_callback(request: Request):
+        return await _oauth_provider.handle_callback(request)
 
 
 def _error(tool: str, args: dict[str, Any], message: str, decision: str = "denied", t0: float = 0.0) -> dict[str, Any]:

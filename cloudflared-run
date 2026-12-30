@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Launch cloudflared for the Simple MCP public endpoint.
+# Supports a remotely-managed tunnel token (Zero Trust dashboard) or a
+# locally-managed tunnel config at ~/.cloudflared/config.yml (CLI login).
+set -euo pipefail
+
+CLOUDFLARED="${CLOUDFLARED_BIN:-}"
+if [ -z "$CLOUDFLARED" ]; then
+  if [ -x "$HOME/.local/bin/cloudflared" ]; then
+    CLOUDFLARED="$HOME/.local/bin/cloudflared"
+  elif command -v cloudflared >/dev/null 2>&1; then
+    CLOUDFLARED="$(command -v cloudflared)"
+  fi
+fi
+if [ -z "$CLOUDFLARED" ]; then
+  echo "cloudflared-run: cloudflared not found (install it at ~/.local/bin/cloudflared or in PATH)" >&2
+  exit 2
+fi
+
+if [ -n "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]; then
+  # Pass the token through the environment so it does not appear in process args.
+  export TUNNEL_TOKEN="$CLOUDFLARE_TUNNEL_TOKEN"
+  exec "$CLOUDFLARED" tunnel --no-autoupdate run
+fi
+
+CONFIG="${CLOUDFLARE_TUNNEL_CONFIG:-$HOME/.cloudflared/config.yml}"
+if [ -f "$CONFIG" ]; then
+  exec "$CLOUDFLARED" tunnel --no-autoupdate --config "$CONFIG" run
+fi
+
+echo "cloudflared-run: no CLOUDFLARE_TUNNEL_TOKEN and no config at $CONFIG; run 'mcpctl configure-cloudflare' first" >&2
+exit 2
