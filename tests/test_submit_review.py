@@ -19,7 +19,8 @@ sys.path.insert(0, str(REPO))
 import server  # noqa: E402
 
 FIXTURE_SOURCE = Path("/standalone-fixture-source-is-ignored")
-APP_DIR = "/home/asus/Workspace/ai-workflow-chat"
+import os
+APP_DIR = os.environ.get("WORKFLOW_APP_DIR", str(Path(__file__).parent / "fixtures" / "workflow_app"))
 
 
 def ctx_with(headers, scope=None):
@@ -261,7 +262,7 @@ class SubmitReviewHttpTests(base.ProtocolAssertions, unittest.TestCase):
     def test_tool_count_is_33_and_listed(self):
         status, _, body = self.post(base.envelope("tools/list"))
         tools = body["result"]["tools"]
-        self.assertEqual(len(tools), 36)
+        self.assertEqual(len(tools), 37)
         tool = next(t for t in tools if t["name"] == "submit_review")
         self.assertEqual(tool["inputSchema"]["required"], ["assignment_id", "decision"])
         self.assertNotIn("ctx", tool["inputSchema"]["properties"])

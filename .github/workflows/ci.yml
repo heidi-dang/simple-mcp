@@ -23,5 +23,11 @@ jobs:
         run: |
           python -m py_compile server.py security.py api_auth.py mcp_protocol.py mcp_mrtr.py mcp_tasks_ext.py github_oauth.py remote_dev.py remote_server.py tasks.py rootfs.py terminals.py projects.py mcpctl test_tools.py check-tunnel-env
           bash -n install.sh uninstall.sh cloudflared-run
+      - name: Seed CI config
+        run: |
+          mkdir -p "$HOME/.config/local-mcp"
+          printf '{"default_roots":["."]}\n' > "$HOME/.config/local-mcp/config.json"
       - name: Run automated tests
+        env:
+          WORKFLOW_APP_DIR: ${{ github.workspace }}/tests/fixtures/workflow_app
         run: python -m unittest discover -s tests -v

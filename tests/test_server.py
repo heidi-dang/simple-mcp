@@ -38,6 +38,7 @@ EXPECTED_TOOLS = {
     "submit_report",
     "submit_review",
     "wait_for_assignment_update",
+    "presentation_ambiguity_certificate",
 }
 
 DISCOVER_ENVELOPE = {
@@ -180,7 +181,7 @@ class ServerIntegrationTests(unittest.TestCase):
                         tools = await session.list_tools()
                         names = {t.name for t in tools.tools}
                         self.assertEqual(names, EXPECTED_TOOLS)
-                        self.assertEqual(len(names), 36)
+                        self.assertEqual(len(names), 37)
                         res = await session.call_tool("system_info", {})
                         self.assertFalse(res.is_error)
                         payload = json.loads(res.content[0].text)
@@ -230,7 +231,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(code, 200, body)
         tools = body["result"]["tools"]
         self.assertEqual({t["name"] for t in tools}, EXPECTED_TOOLS)
-        self.assertEqual(len(tools), 36)
+        self.assertEqual(len(tools), 37)
 
         call_payload = {
             "jsonrpc": "2.0",
