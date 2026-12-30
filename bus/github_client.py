@@ -1,7 +1,7 @@
 from __future__ import annotations
 import os
 import httpx
-OWNER='heidi-dang';REPO='simple-mcp';PR_NUMBER=1
+OWNER='heidi-dang';REPO='simple-mcp';PR_NUMBER=int(os.environ.get('BUS_ISSUE_NUMBER','2'))
 async def post_pr_comment(body:str,token:str|None=None)->dict:
     token=token or os.environ.get('GITHUB_TOKEN')
     if not token:raise RuntimeError('GITHUB_TOKEN is not configured')
