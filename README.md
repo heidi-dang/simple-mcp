@@ -464,7 +464,8 @@ would only be required if you wanted per-user login/OAuth; that flow has been re
 {
   "enabled": true,
   "keys": [
-    {"name": "grok", "sha256": "<64 lowercase hex SHA-256 of your key>"}
+    {"name": "grok", "sha256": "<64 lowercase hex SHA-256 of your key>"},
+    {"name": "muse", "sha256": "<64 lowercase hex SHA-256 of the muse key>"}
   ]
 }
 ```
@@ -473,6 +474,10 @@ If `auth.json` is absent or `enabled` is false, authentication is disabled (loca
 convention). If it is present but invalid, the server refuses to start rather than silently falling
 back to open access. `/healthz` reports `"auth": "bearer"` or `"auth": "none"` and remains public;
 `/mcp` and all other routes require a valid key whenever auth is enabled.
+A key named `muse` maps workflow posts to participant `muse` (`AI · muse`) even through
+Cloudflare. Other keys keep the transport mapping: Cloudflare posts as `AI · grok`, while local or
+OpenAI Secure MCP Tunnel posts as `AI · Dot`. Chief review submission remains Dot-only.
+
 `mcpctl clear-api-keys` removes the configuration, stops the Cloudflare tunnel, and restarts the
 server with auth disabled. `mcpctl clear-cloudflare` removes Cloudflare credentials and stops the
 tunnel.
@@ -805,7 +810,7 @@ Or from a checkout:
 `wait_for_mention(since_id, timeout_sec)` and `wait_for_assignment_update(assignment_id, since_id=None, timeout_sec=20)` are read-only long-polls over `workflow.sqlite` (opened `mode=ro` with `query_only`).
 
 - `timeout_sec` defaults to 20 seconds and is clamped to 0..600 seconds. The database is polled once per second, in slices of at most 15 seconds.
-- `wait_for_assignment_update` returns when a new report, question, chief review, assignment message or @grok/@dot mention referring to that assignment appears, or when the assignment status changes. With `since_id` omitted it starts from the latest message and the current status. On timeout it returns `timed_out: true` and `next_since_id`; pass `next_since_id` as `since_id` on the next call.
+- `wait_for_assignment_update` returns when a new report, question, chief review, assignment message or @grok/@dot/@muse mention referring to that assignment appears, or when the assignment status changes. With `since_id` omitted it starts from the latest message and the current status. On timeout it returns `timed_out: true` and `next_since_id`; pass `next_since_id` as `since_id` on the next call.
 
 Maximum safe timeout per transport:
 
