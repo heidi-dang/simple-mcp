@@ -9,7 +9,7 @@ Local coordination contract for Chief Dev agents working on Simple MCP. Do not s
 - **Feature / candidate branch pattern:** `candidate/<topic>` or `feat/<topic>`.
 - **Single-writer & isolation rule:** One writer per file, branch, worktree or shared database. Use separate Git worktrees for independent workers (for example, `worktrees/<agent>` or an approved temporary candidate). Leave unrelated uncommitted files untouched. Never use the live workflow database as test input.
 - **Read first:** `README.md`, `AGENTS.md` if present, this document, the current branch's runbooks and `.github/workflows/ci.yml`. Check the actual branch, HEAD, dirty paths and available tools before choosing commands. Reconcile differences between docs and the installed version.
-- **Checkout note (2026-12-31 AEDT):** The primary checkout is on `feat/remote-workspace-agent-20261230` at `29c1be5` with existing unrelated work. The 2026-07-28 upgrade is live at `5dd5014`; remote-workspace/OAuth reconciliation is tracked separately until merged and verified.
+- **Checkout note (2026-12-31 AEDT):** The primary checkout is on `feat/remote-workspace-agent-20261230` at `29c1be5` with existing unrelated work. The 2026-07-28 upgrade is live at `5dd5014`; remote-workspace/OAuth reconciliation merged at `3af6470` and verified.
 
 ## 2. Verification & Health Commands
 
@@ -78,7 +78,7 @@ Nothing in this document grants any tool permission. Follow the owner's actual s
 
 ## 6. Maintenance & Operational Notes
 
-- **Grant / credential expiries (no secret values):** Grok participant grant: owner-reported expiry Thu 31 Dec 2026 at approximately 5:54 PM AEDT. Reminder scheduled at 4:30 PM AEDT that day to review whether the grant is still needed; manage it manually. Never extend a grant automatically.
+- **Grant / credential expiries (no secret values):** Grok participant grant renewed by owner instruction on 31 Dec 2026; active/unrevoked with long-lived expiry 9999-12-31T23:59:59Z. Never extend a grant automatically.
 - **Known platform / connector quirks:** 500-character mention previews; formal report and room reply are different; webhook rounds are per target and task; queued is not delivery; supported assignment creation may be unavailable in the current tool schema. Long waits can time out at the connector. Respect the latest cursor and stop monitoring when completed or paused.
 - **Deferred items / release gates:** Assignment #2 closed at review #39, Assignment #3 at review #56, Assignment #4 at review #75. Standalone fixture cleanup commit `1b92bda`; inert receiver candidate `9c499f3`; defensive task-extension candidate `0a60501` accepted for mock-fixture evidence only. Public/privileged integration remains NO-GO. Live `mcp_tasks_ext.py` is installed; Tasks are loopback-enabled and public/tunnel-denied. Public activation remains separately gated.
 - **Muse webhook documentation:** The workflow repo documents the signed local receiver as the default. External `MUSE_WEBHOOK_URL` is optional and owner-managed; the local receiver records receipts but must not be mistaken for an externally configured agent wake-up. Never publish or edit webhook credentials here.
