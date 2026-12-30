@@ -12,7 +12,10 @@ import unittest
 from pathlib import Path
 
 import test_mcp_protocol as base
-from test_submit_review import DOT, GROK, LIVE_DB, backup, q
+import workflow_fixture  # noqa: E402  (installs the isolated fixture for test_submit_review too)
+from test_submit_review import DOT, GROK, LIVE_DB, q
+
+backup = workflow_fixture.fixture_backup
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
