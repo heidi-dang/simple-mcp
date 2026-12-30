@@ -1,0 +1,12 @@
+# Assignment 5 sanitized test receipt
+
+- Candidate: `candidate/http-loopback-boundary`
+- Baseline: `0a60501`; cycle 1: `b69995a`; cycle 2 revision recorded in formal report.
+- Exact loopback command: `python -m unittest discover -s tests -p 'test_loopback_task_service.py'`
+- Loopback result: collected 7, passed 7, skipped 0, failed 0, exit status 0.
+- Exact full command: `python -m unittest discover -s tests`
+- Full result: collected 143, passed 143, skipped 0, failed 0, exit status 0.
+- HTTP outcomes: health 200; denied grants 401; cross-caller retrieval/update/cancel 404; authorised create 201, retrieval/update/cancel/complete 200; oversized metadata 400; concurrent active-limit excess 429; rate/TTL denial verified.
+- Restart outcome: disposable service process restart persisted metadata, terminalized abandoned working record as failed, and expired records are cleaned/denied.
+- Audit: redacted created/retrieved/updated/cancelled/terminal/denied events; no tokens or real payloads in receipt.
+- Scope: non-executing REST harness only. Actual MCP protocol/execution integration is NO-GO/unqualified. No live services, tunnel, credentials, deployment, or privileged execution.

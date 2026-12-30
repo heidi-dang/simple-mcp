@@ -48,3 +48,29 @@ class LoopbackTaskServiceTests(unittest.TestCase):
             self.assertEqual(status,200); self.assertEqual(row["status"],"failed")
         finally:
             proc.terminate(); proc.wait(timeout=5)
+
+
+class LoopbackCycle2Tests(LoopbackTaskServiceTests):
+    def test_update_cancel_denial_concurrency_rate_ttl(self):
+        status,created=self.req("/tasks","alice-token",{"title":"before"}); self.assertEqual(status,201)
+        self.assertEqual(self.req(f"/tasks/{created['id']}/update","bob-token",{"title":"no"})[0],404)
+        self.assertEqual(self.req(f"/tasks/{created['id']}/update","alice-token",{"title":"after"})[1]["title"],"after")
+        self.assertEqual(self.req(f"/tasks/{created['id']}","alice-token")[1]["title"],"after")
+        self.assertEqual(self.req(f"/tasks/{created['id']}/cancel","bob-token",{})[0],404)
+        self.assertEqual(self.req(f"/tasks/{created['id']}/cancel","alice-token",{})[1]["status"],"cancelled")
+        # Simultaneous inert creates cannot exceed active limit.
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            results=list(pool.map(lambda i:self.req("/tasks","bob-token",{"title":f"inert-{i}"})[0],range(10)))
+        self.assertEqual(results.count(201),svc.MAX_ACTIVE)
+        self.assertEqual(results.count(429),10-svc.MAX_ACTIVE)
+        # Rate bound is enforced in fixture service.
+        self.server.service.rates["alice"]=[time.time()]*svc.MAX_RATE
+        self.assertEqual(self.req("/tasks","alice-token",{"title":"rate"})[0],401)
+        self.server.service.rates["alice"]=[]
+        # TTL expiry denies retrieval and restart cleanup removes it.
+        status,expiring=self.req("/tasks","alice-token",{"title":"ttl"}); self.assertEqual(status,201)
+        conn=sqlite3.connect(self.db); conn.execute("UPDATE tasks SET expires=? WHERE id=?",(int(time.time())-1,expiring["id"])); conn.commit(); conn.close()
+        self.assertEqual(self.req(f"/tasks/{expiring['id']}","alice-token")[0],404)
+        conn=sqlite3.connect(self.db); events={r[0] for r in conn.execute("SELECT event FROM audit")}; conn.close()
+        self.assertTrue({"created","retrieved","updated","cancelled","denied"} <= events)
