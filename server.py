@@ -37,6 +37,7 @@ import security
 import tasks
 import terminals
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.context import Context
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from starlette.requests import Request
@@ -2003,6 +2004,396 @@ def terminal_list() -> dict[str, Any]:
     except Exception as exc:
         return _error("terminal_list", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
+
+# --- wait_for_mention: read-only long-poll over the AI Workflow Chat database ---
+import sqlite3 as _sqlite3
+
+_WORKFLOW_DB = Path("/home/asus/Workspace/ai-workflow-chat/workflow.sqlite")
+_WORKFLOW_ROOM_ID = "workflow"
+_WFM_DEFAULT_TIMEOUT = 20
+_WFM_MAX_TIMEOUT = 25
+_WFM_POLL_SECONDS = 1.0
+_WFM_MAX_ITEMS = 20
+_WFM_TEXT_LIMIT = 500
+_WFM_MENTION_RE = re.compile(r"(?i)(?<![A-Za-z0-9_.])@(grok|dot)\b")
+_WFM_REPORT_RE = re.compile(r"\AReport for assignment #(\d+)\n(.*)\Z", re.S)
+_WFM_QUESTION_RE = re.compile(r"\AQuestion for assignment #(\d+)\n(.*)\Z", re.S)
+
+
+def _wfm_connect() -> "_sqlite3.Connection":
+    conn = _sqlite3.connect(f"file:{_WORKFLOW_DB}?mode=ro", uri=True, timeout=1.0)
+    conn.row_factory = _sqlite3.Row
+    conn.execute("PRAGMA query_only=ON")
+    conn.execute("PRAGMA busy_timeout=1000")
+    return conn
+
+
+def _wfm_clip(text: Any) -> str:
+    text = "" if text is None else str(text)
+    return text if len(text) <= _WFM_TEXT_LIMIT else text[: _WFM_TEXT_LIMIT - 1] + "…"
+
+
+def _wfm_scan(conn: "_sqlite3.Connection", since_id: int) -> tuple[list[dict[str, Any]], int, bool]:
+    """Return (items, next_since_id, more_pending) for messages with id > since_id."""
+    rows = conn.execute(
+        "SELECT id, author, text FROM messages WHERE id > ? ORDER BY id ASC", (since_id,)
+    ).fetchall()
+    items: list[dict[str, Any]] = []
+    cursor = since_id
+    more = False
+    for row in rows:
+        mid = int(row["id"])
+        text = row["text"] or ""
+        item: dict[str, Any] | None = None
+        m = _WFM_REPORT_RE.match(text)
+        q = None if m else _WFM_QUESTION_RE.match(text)
+        if m or q:
+            assignment = int((m or q).group(1))
+            body = (m or q).group(2)
+            table = "work_reports" if m else "work_questions"
+            event = "workflow.report_ready" if m else "workflow.question_ready"
+            rec = conn.execute(
+                f"SELECT r.id AS record_id, a.work_id AS work_id FROM {table} r "
+                "JOIN work_assignments a ON a.id = r.assignment_id "
+                "WHERE r.assignment_id = ? AND r.text = ? ORDER BY r.id DESC LIMIT 1",
+                (assignment, body),
+            ).fetchone()
+            if rec is not None:
+                noted = conn.execute(
+                    "SELECT 1 FROM workflow_notifications WHERE event_name = ? AND record_id = ? LIMIT 1",
+                    (event, rec["record_id"]),
+                ).fetchone()
+                if noted is not None:
+                    item = {
+                        "id": mid,
+                        "room_id": _WORKFLOW_ROOM_ID,
+                        "task_id": int(rec["work_id"]),
+                        "report_id": int(rec["record_id"]) if m else None,
+                        "sender": row["author"],
+                        "text": _wfm_clip(text),
+                    }
+        if item is None and _WFM_MENTION_RE.search(text):
+            work = conn.execute(
+                "SELECT id FROM work_requests WHERE message_id = ?", (mid,)
+            ).fetchone()
+            item = {
+                "id": mid,
+                "room_id": _WORKFLOW_ROOM_ID,
+                "task_id": int(work["id"]) if work is not None else None,
+                "report_id": None,
+                "sender": row["author"],
+                "text": _wfm_clip(text),
+            }
+        if item is not None:
+            if len(items) >= _WFM_MAX_ITEMS:
+                more = True
+                break
+            items.append(item)
+        cursor = mid
+    return items, cursor, more
+
+
+@server.tool(
+    title="Wait for workflow mention",
+    description=(
+        "Read-only long-poll of the AI Workflow Chat room (workflow.sqlite opened with mode=ro and "
+        "query_only; nothing is written). Waits until a relevant new room message with messages.id > since_id "
+        "appears, or timeout_sec elapses, polling about once per second. A message is relevant when either "
+        "(a) its text contains an @grok or @dot mention (case-insensitive, '@' not preceded by a letter, digit, "
+        "'_' or '.'), from any author including bots, or (b) it is the room message posted for a report "
+        "('Report for assignment #N ...') or question ('Question for assignment #N ...') that has a matching "
+        "workflow.report_ready / workflow.question_ready notification, which is how reports and questions reach "
+        "the Chief Developer (Dot). Other new messages are skipped but still advance the cursor. "
+        "timeout_sec defaults to 20 and is clamped to 0..25 seconds. Returns "
+        '{"items":[{"id","room_id","task_id","report_id","sender","text"}], "next_since_id", "timed_out"}: '
+        "id is the room message id; task_id is the work request id (work_requests.id) when known, else null; "
+        "report_id is set only for reports; text is truncated to 500 characters; at most 20 items. "
+        "Pass next_since_id as since_id on the next call. timed_out is true only when no relevant message arrived."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
+)
+def wait_for_mention(since_id: int = 0, timeout_sec: int = _WFM_DEFAULT_TIMEOUT) -> dict[str, Any]:
+    t0 = time.monotonic()
+    args = {"since_id": since_id, "timeout_sec": timeout_sec}
+    try:
+        security.check_emergency_stop()
+        try:
+            since = max(0, int(since_id))
+        except (TypeError, ValueError):
+            since = 0
+        try:
+            timeout = int(timeout_sec)
+        except (TypeError, ValueError):
+            timeout = _WFM_DEFAULT_TIMEOUT
+        timeout = max(0, min(timeout, _WFM_MAX_TIMEOUT))
+        deadline = t0 + timeout
+        while True:
+            conn = _wfm_connect()
+            try:
+                items, cursor, _more = _wfm_scan(conn, since)
+            finally:
+                conn.close()
+            if items:
+                return _ok("wait_for_mention", args, {
+                    "items": items, "next_since_id": cursor, "timed_out": False,
+                }, t0)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return _ok("wait_for_mention", args, {
+                    "items": [], "next_since_id": cursor, "timed_out": True,
+                }, t0)
+            time.sleep(min(_WFM_POLL_SECONDS, remaining))
+    except Exception as exc:
+        return _error("wait_for_mention", args, f"{type(exc).__name__}: {exc}", t0=t0)
+
+
+
+# --- post_reply: minimal write of a participant reply into the AI Workflow Chat room ---
+_WORKFLOW_APP_DIR = "/home/asus/Workspace/ai-workflow-chat"
+_PR_AUTHORS = {"Dot": "AI · Dot", "grok": "AI · grok"}
+_PR_STATE: dict[str, Any] = {"path": None, "room": None, "wf": None}
+_PR_LOCK = threading.Lock()
+_PR_REQUESTS: dict[tuple[str, str], tuple[int, str]] = {}  # (author, request_id) -> (message_id, body)
+
+
+def _pr_workflow():
+    path = str(_WORKFLOW_DB)
+    if _PR_STATE["wf"] is None or _PR_STATE["path"] != path:
+        if _WORKFLOW_APP_DIR not in sys.path:
+            sys.path.insert(0, _WORKFLOW_APP_DIR)
+        import app as _wf_app
+        import collaboration as _wf_collab
+        import manual_workflow as _wf_manual
+        room = _wf_app.Room(Path(path))
+        room.db.execute("PRAGMA busy_timeout=5000")
+        _PR_STATE.update(path=path, room=room, wf=_wf_manual.Workflow(room, _wf_collab.Participants(room)),
+                         valid_text=_wf_manual.valid_text)
+    return _PR_STATE["wf"]
+
+
+def _pr_summary(res: Any) -> dict[str, Any] | None:
+    if not isinstance(res, dict):
+        return None
+    return {k: res[k] for k in ("status", "reason", "round", "task_id", "http_status") if k in res}
+
+
+def _pr_transport_author(ctx: Any) -> str | None:
+    """'grok' if the HTTP request came through Cloudflare, 'Dot' if it came from the local tunnel client."""
+    headers = None
+    try:
+        req = ctx.request_context.request if ctx is not None else None
+        headers = getattr(req, "headers", None)
+    except Exception:
+        headers = None
+    if headers is None:
+        try:
+            headers = ctx.transport.headers if ctx is not None else None
+        except Exception:
+            headers = None
+    if headers is None:
+        return None
+    keys = {str(k).lower() for k in headers.keys()}
+    if keys & {"cf-ray", "cf-connecting-ip", "cf-ipcountry", "cf-visitor"}:
+        return "grok"
+    return "Dot"
+
+
+@server.tool(
+    title="Post workflow reply",
+    description=(
+        "Write one reply into the AI Workflow Chat room (room_id must be 'workflow'). The reply is stored as a "
+        "room message whose author is bound to the transport, not to any parameter: calls that arrive through "
+        "the public Cloudflare hostname (simple-mcp.tnaprovider.com.au, which adds cf-ray / cf-connecting-ip) are "
+        "stored as 'AI · grok'; calls that arrive locally from the OpenAI Secure MCP Tunnel client (no Cloudflare "
+        "headers) are stored as 'AI · Dot'. text must be non-empty, at most 4096 characters, with no control characters "
+        "other than newline/tab. If assignment_id is given it must be an existing assignment; the stored text is "
+        "prefixed 'Reply on assignment #<id>\\n' and the webhook task_id is that assignment's work id. "
+        "Assignment status is never changed. The message is shared with the other active participant. After the "
+        "write commits, the @grok outbound webhook is triggered only if the stored text mentions @grok (grok's own "
+        "messages are echo-filtered; max_rounds=5 and dedupe apply). Optional request_id makes retries idempotent: "
+        "the same author + request_id + same stored text returns the earlier message id without writing again; "
+        "reusing a request_id with different text is rejected. Returns "
+        '{"id","room_id","author","assignment_id","task_id","webhook"}.'
+    ),
+    annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=False),
+)
+def post_reply(
+    room_id: str,
+    text: str,
+    assignment_id: int | None = None,
+    request_id: str | None = None,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    args = {"room_id": room_id, "assignment_id": assignment_id, "request_id": request_id}
+    try:
+        security.check_emergency_stop()
+        if room_id != _WORKFLOW_ROOM_ID:
+            return _error("post_reply", args, "room_id must be 'workflow'", t0=t0)
+        label = _pr_transport_author(ctx)
+        if label is None:
+            return _error("post_reply", args, "cannot determine caller transport", t0=t0)
+        stored_author = _PR_AUTHORS[label]
+        args["author"] = stored_author
+        if request_id is not None and (not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", request_id)):
+            return _error("post_reply", args, "request_id must be 1-100 chars of [A-Za-z0-9_.:-]", t0=t0)
+        if not isinstance(text, str) or not text.strip():
+            return _error("post_reply", args, "text must be a non-empty string", t0=t0)
+        if len(text) > 4096:
+            return _error("post_reply", args, "text must be at most 4096 characters", t0=t0)
+        if assignment_id is not None and (isinstance(assignment_id, bool) or not isinstance(assignment_id, int) or assignment_id < 1):
+            return _error("post_reply", args, "assignment_id must be a positive integer", t0=t0)
+
+        with _PR_LOCK:
+            wf = _pr_workflow()
+            body = text.strip()
+            task_id = None
+            if assignment_id is not None:
+                body = f"Reply on assignment #{assignment_id}\n{body}"
+            if not _PR_STATE["valid_text"](body, 16000):
+                return _error("post_reply", args, "text contains invalid characters", t0=t0)
+
+            with wf.lock, wf.db:
+                if assignment_id is not None:
+                    row = wf.db.execute("SELECT work_id FROM work_assignments WHERE id=?", (assignment_id,)).fetchone()
+                    if row is None:
+                        return _error("post_reply", args, "assignment_id does not exist", t0=t0)
+                    task_id = int(row["work_id"])
+
+                existing = None
+                if request_id is not None:
+                    prev = _PR_REQUESTS.get((stored_author, request_id))
+                    if prev is not None:
+                        if prev[1] != body:
+                            return _error("post_reply", args, "request_id already used with different text", t0=t0)
+                        existing = prev[0]
+                if existing is None:
+                    # Durable fallback (survives restarts): identical message from the same author
+                    # with the same stored text already in the room.
+                    dup = wf.db.execute(
+                        "SELECT id FROM messages WHERE author=? AND kind='message' AND text=? ORDER BY id DESC LIMIT 1",
+                        (stored_author, body),
+                    ).fetchone()
+                    if dup is not None and request_id is not None:
+                        existing = int(dup["id"])
+                if existing is not None:
+                    if request_id is not None:
+                        _PR_REQUESTS[(stored_author, request_id)] = (existing, body)
+                    return _ok("post_reply", args, {
+                        "id": existing, "room_id": _WORKFLOW_ROOM_ID, "author": stored_author,
+                        "assignment_id": assignment_id, "task_id": task_id, "webhook": None, "duplicate": True,
+                    }, t0)
+
+                msg_id = wf._append(stored_author, "message", body)
+                others = wf.db.execute(
+                    "SELECT p.id FROM participants p WHERE p.revoked=0 AND p.expires>? AND ('AI · ' || p.label)<>?",
+                    (int(time.time()), stored_author),
+                ).fetchall()
+                for o in others:
+                    wf._share(int(o["id"]), msg_id)
+            if request_id is not None:
+                _PR_REQUESTS[(stored_author, request_id)] = (int(msg_id), body)
+
+        dispatch = wf._dispatch_grok(stored_author, body, msg_id, task_id=task_id)
+        return _ok("post_reply", args, {
+            "id": int(msg_id), "room_id": _WORKFLOW_ROOM_ID, "author": stored_author,
+            "assignment_id": assignment_id, "task_id": task_id, "webhook": _pr_summary(dispatch),
+        }, t0)
+    except Exception as exc:
+        return _error("post_reply", args, f"{type(exc).__name__}: {exc}", t0=t0)
+
+
+
+# --- get_assignment_status: read-only status of one AI Workflow Chat assignment ---
+from datetime import datetime as _dt, timezone as _tz
+from zoneinfo import ZoneInfo as _ZoneInfo
+
+_GAS_MAX_ROUNDS = 5
+
+
+def _gas_iso(ts: Any) -> str | None:
+    if ts is None:
+        return None
+    return _dt.fromtimestamp(int(ts), tz=_tz.utc).astimezone(_ZoneInfo("Australia/Sydney")).isoformat()
+
+
+@server.tool(
+    title="Get workflow assignment status",
+    description=(
+        "Read-only status of one AI Workflow Chat assignment. Opens workflow.sqlite with mode=ro and "
+        "query_only; nothing is written. Returns assignment status, assignee label, task text (cut to 500 "
+        "characters), report and question ids with timestamps, the latest review derived from room messages "
+        "('Review of assignment #<id> · ...') or null, and the number of @grok webhook deliveries for the "
+        "assignment's task together with max_rounds (5). Report and question text is not returned."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
+)
+def get_assignment_status(assignment_id: int) -> dict[str, Any]:
+    t0 = time.monotonic()
+    args = {"assignment_id": assignment_id}
+    try:
+        security.check_emergency_stop()
+        if isinstance(assignment_id, bool) or not isinstance(assignment_id, int) or assignment_id < 1 or assignment_id > 2**63 - 1:
+            return _error("get_assignment_status", args, "assignment_id must be a positive integer", t0=t0)
+        conn = _wfm_connect()
+        try:
+            conn.execute("BEGIN")
+            row = conn.execute(
+                "SELECT a.id, a.work_id, a.status, a.task, a.created, p.label AS assignee "
+                "FROM work_assignments a LEFT JOIN participants p ON p.id = a.assignee WHERE a.id = ?",
+                (assignment_id,),
+            ).fetchone()
+            if row is None:
+                return _error("get_assignment_status", args, f"assignment {assignment_id} not found", t0=t0)
+            reports = [
+                {"id": int(r["id"]), "created": _gas_iso(r["created"])}
+                for r in conn.execute(
+                    "SELECT id, created FROM work_reports WHERE assignment_id = ? ORDER BY id ASC", (assignment_id,)
+                ).fetchall()
+            ]
+            questions = [
+                {"id": int(r["id"]), "created": _gas_iso(r["created"])}
+                for r in conn.execute(
+                    "SELECT id, created FROM work_questions WHERE assignment_id = ? ORDER BY id ASC", (assignment_id,)
+                ).fetchall()
+            ]
+            latest_review = None
+            prefix = f"Review of assignment #{assignment_id} · "
+            candidates = conn.execute(
+                "SELECT id, substr(text, 1, 200) AS head, author, created FROM messages "
+                "WHERE substr(text, 1, ?) = ? ORDER BY id DESC",
+                (len(prefix), prefix),
+            ).fetchall()
+            for c in candidates:
+                head = (c["head"] or "").split("\n", 1)[0]
+                decision = head[len(prefix):].strip()
+                if decision in ("reviewed", "needs changes") and (c["author"] or "").startswith("AI · "):
+                    latest_review = {
+                        "message_id": int(c["id"]),
+                        "decision": decision.replace(" ", "_"),
+                        "created": _gas_iso(c["created"]),
+                    }
+                    break
+            count = conn.execute(
+                "SELECT count(*) FROM outbound_webhook_deliveries WHERE task_id = ?", (int(row["work_id"]),)
+            ).fetchone()[0]
+            result = {
+                "assignment_id": int(row["id"]),
+                "task_id": int(row["work_id"]),
+                "status": row["status"],
+                "assignee": row["assignee"],
+                "task": _wfm_clip(row["task"]),
+                "created": _gas_iso(row["created"]),
+                "reports": reports,
+                "questions": questions,
+                "latest_review": latest_review,
+                "webhook_rounds": {"count": int(count), "max_rounds": _GAS_MAX_ROUNDS},
+            }
+            return _ok("get_assignment_status", args, result, t0)
+        finally:
+            conn.close()
+    except Exception as exc:
+        return _error("get_assignment_status", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 def main() -> None:
     import uvicorn
