@@ -212,7 +212,7 @@ class SubmitReviewHttpTests(base.ProtocolAssertions, unittest.TestCase):
     def test_tool_count_is_33_and_listed(self):
         status, _, body = self.post(base.envelope("tools/list"))
         tools = body["result"]["tools"]
-        self.assertEqual(len(tools), 33)
+        self.assertEqual(len(tools), 34)
         tool = next(t for t in tools if t["name"] == "submit_review")
         self.assertEqual(tool["inputSchema"]["required"], ["assignment_id", "decision"])
         self.assertNotIn("ctx", tool["inputSchema"]["properties"])

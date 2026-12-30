@@ -764,3 +764,21 @@ Or from a checkout:
 ## License
 
 [MIT](LICENSE) © 2026 heidi-dang
+
+## Workflow long-poll waits
+
+`wait_for_mention(since_id, timeout_sec)` and `wait_for_assignment_update(assignment_id, since_id=None, timeout_sec=20)` are read-only long-polls over `workflow.sqlite` (opened `mode=ro` with `query_only`).
+
+- `timeout_sec` defaults to 20 seconds and is clamped to 0..600 seconds. The database is polled once per second, in slices of at most 15 seconds.
+- `wait_for_assignment_update` returns when a new report, question, chief review, assignment message or @grok/@dot mention referring to that assignment appears, or when the assignment status changes. With `since_id` omitted it starts from the latest message and the current status. On timeout it returns `timed_out: true` and `next_since_id`; pass `next_since_id` as `since_id` on the next call.
+
+Maximum safe timeout per transport:
+
+| Transport | Maximum wait per call | Why |
+|---|---|---|
+| Public Cloudflare hostname (request has `cf-ray` / `cf-connecting-ip`) | 85 seconds | Cloudflare Tunnel closes idle reads after about 100 seconds. Longer requests are clamped to 85 s and return `transport_limited: true` with a hint to call again. |
+| OpenAI Secure MCP Tunnel (local, no Cloudflare headers) | 600 seconds | No Cloudflare idle limit on this path. |
+| Local client on 127.0.0.1 | 600 seconds | Limited only by the client's own HTTP timeout. |
+
+This server returns a single JSON response (`json_response=True`), not an SSE stream, so progress notifications or SSE keep-alives cannot be sent during a wait. That is why Cloudflare calls are capped instead.
+

@@ -2017,7 +2017,11 @@ import sqlite3 as _sqlite3
 _WORKFLOW_DB = Path("/home/asus/Workspace/ai-workflow-chat/workflow.sqlite")
 _WORKFLOW_ROOM_ID = "workflow"
 _WFM_DEFAULT_TIMEOUT = 20
-_WFM_MAX_TIMEOUT = 25
+_WFM_MAX_TIMEOUT = 600
+# Cloudflare Tunnel closes idle reads after about 100 s; a wait over Cloudflare returns before that.
+_WFM_CLOUDFLARE_MAX_TIMEOUT = 85
+# Long waits are checked in slices of this length (the DB is polled every _WFM_POLL_SECONDS inside a slice).
+_WFM_SLICE_SECONDS = 15.0
 _WFM_POLL_SECONDS = 1.0
 _WFM_MAX_ITEMS = 20
 _WFM_TEXT_LIMIT = 500
@@ -2099,6 +2103,33 @@ def _wfm_scan(conn: "_sqlite3.Connection", since_id: int) -> tuple[list[dict[str
     return items, cursor, more
 
 
+def _wfm_is_cloudflare(ctx: Any) -> bool:
+    return _pr_transport_author(ctx) == "grok"
+
+
+def _wfm_budget(timeout_sec: Any, ctx: Any) -> tuple[int, int, bool]:
+    """Return (timeout clamped to the 600 s cap, effective timeout, cloudflare_limited)."""
+    try:
+        timeout = int(timeout_sec)
+    except (TypeError, ValueError):
+        timeout = _WFM_DEFAULT_TIMEOUT
+    timeout = max(0, min(timeout, _WFM_MAX_TIMEOUT))
+    if timeout > _WFM_CLOUDFLARE_MAX_TIMEOUT and _wfm_is_cloudflare(ctx):
+        return timeout, _WFM_CLOUDFLARE_MAX_TIMEOUT, True
+    return timeout, timeout, False
+
+
+def _wfm_poll_until_slice_end(deadline: float) -> None:
+    """Poll once per second until the end of the current slice (<= _WFM_SLICE_SECONDS) or the deadline."""
+    slice_end = min(deadline, time.monotonic() + _WFM_SLICE_SECONDS)
+    while True:
+        remaining = slice_end - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(_WFM_POLL_SECONDS, remaining))
+        return  # re-check the database after each 1 s poll; a slice is at most _WFM_SLICE_SECONDS
+
+
 @server.tool(
     title="Wait for workflow mention",
     description=(
@@ -2110,7 +2141,13 @@ def _wfm_scan(conn: "_sqlite3.Connection", since_id: int) -> tuple[list[dict[str
         "('Report for assignment #N ...') or question ('Question for assignment #N ...') that has a matching "
         "workflow.report_ready / workflow.question_ready notification, which is how reports and questions reach "
         "the Chief Developer (Dot). Other new messages are skipped but still advance the cursor. "
-        "timeout_sec defaults to 20 and is clamped to 0..25 seconds. Returns "
+        "timeout_sec defaults to 20 and is clamped to 0..600 seconds; the wait is checked in 15-second slices. "
+        "Transport limits: calls through the public Cloudflare hostname (cf-ray / cf-connecting-ip headers) are "
+        "clamped to 85 seconds, because Cloudflare Tunnel closes idle reads after about 100 seconds; when that "
+        "happens the result has transport_limited=true and the client should call again with next_since_id. "
+        "Local calls and calls through the OpenAI Secure MCP Tunnel may wait up to 600 seconds. This server "
+        "answers with a single JSON body (no SSE stream), so no progress notifications are sent during a wait. "
+        "Returns "
         '{"items":[{"id","room_id","task_id","report_id","sender","text"}], "next_since_id", "timed_out"}: '
         "id is the room message id; task_id is the work request id (work_requests.id) when known, else null; "
         "report_id is set only for reports; text is truncated to 500 characters; at most 20 items. "
@@ -2118,7 +2155,7 @@ def _wfm_scan(conn: "_sqlite3.Connection", since_id: int) -> tuple[list[dict[str
     ),
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
 )
-def wait_for_mention(since_id: int = 0, timeout_sec: int = _WFM_DEFAULT_TIMEOUT) -> dict[str, Any]:
+def wait_for_mention(since_id: int = 0, timeout_sec: int = _WFM_DEFAULT_TIMEOUT, ctx: Context | None = None) -> dict[str, Any]:
     t0 = time.monotonic()
     args = {"since_id": since_id, "timeout_sec": timeout_sec}
     try:
@@ -2127,11 +2164,7 @@ def wait_for_mention(since_id: int = 0, timeout_sec: int = _WFM_DEFAULT_TIMEOUT)
             since = max(0, int(since_id))
         except (TypeError, ValueError):
             since = 0
-        try:
-            timeout = int(timeout_sec)
-        except (TypeError, ValueError):
-            timeout = _WFM_DEFAULT_TIMEOUT
-        timeout = max(0, min(timeout, _WFM_MAX_TIMEOUT))
+        requested, timeout, limited = _wfm_budget(timeout_sec, ctx)
         deadline = t0 + timeout
         while True:
             conn = _wfm_connect()
@@ -2143,15 +2176,19 @@ def wait_for_mention(since_id: int = 0, timeout_sec: int = _WFM_DEFAULT_TIMEOUT)
                 return _ok("wait_for_mention", args, {
                     "items": items, "next_since_id": cursor, "timed_out": False,
                 }, t0)
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return _ok("wait_for_mention", args, {
-                    "items": [], "next_since_id": cursor, "timed_out": True,
-                }, t0)
-            time.sleep(min(_WFM_POLL_SECONDS, remaining))
+            if deadline - time.monotonic() <= 0:
+                result: dict[str, Any] = {"items": [], "next_since_id": cursor, "timed_out": True}
+                if limited:
+                    result.update({
+                        "transport_limited": True,
+                        "requested_timeout_sec": requested,
+                        "effective_timeout_sec": timeout,
+                        "hint": "Returned before the Cloudflare idle timeout; call again with since_id=next_since_id to keep waiting.",
+                    })
+                return _ok("wait_for_mention", args, result, t0)
+            _wfm_poll_until_slice_end(deadline)
     except Exception as exc:
         return _error("wait_for_mention", args, f"{type(exc).__name__}: {exc}", t0=t0)
-
 
 
 # --- post_reply: minimal write of a participant reply into the AI Workflow Chat room ---
@@ -2662,6 +2699,136 @@ def submit_review(
         }, t0)
     except Exception as exc:
         return _error("submit_review", args, f"{type(exc).__name__}: {exc}", t0=t0)
+
+
+
+# --- wait_for_assignment_update: read-only watcher for one assignment ---
+_WAU_REPLY_RE = re.compile(r"\AReply on assignment #(\d+)\n")
+_WAU_REVIEW_RE = re.compile(r"\AReview of assignment #(\d+) · ([^\n]*)")
+_WAU_ASSIGN_RE = re.compile(r"\AAssignment #(\d+) · ")
+
+
+def _wau_classify(text: str, assignment_id: int) -> str | None:
+    m = _WFM_REPORT_RE.match(text)
+    if m and int(m.group(1)) == assignment_id:
+        return "report"
+    q = _WFM_QUESTION_RE.match(text)
+    if q and int(q.group(1)) == assignment_id:
+        return "question"
+    r = _WAU_REVIEW_RE.match(text)
+    if r and int(r.group(1)) == assignment_id:
+        return "review"
+    a = _WAU_ASSIGN_RE.match(text)
+    if a and int(a.group(1)) == assignment_id:
+        return "assignment"
+    if _WFM_MENTION_RE.search(text):
+        ref = _WAU_REPLY_RE.match(text)
+        if (ref and int(ref.group(1)) == assignment_id) or re.search(
+            rf"(?i)assignment\s*#\s*{assignment_id}\b", text
+        ):
+            return "mention"
+    return None
+
+
+def _wau_scan(conn: Any, assignment_id: int, since: int) -> tuple[list[dict[str, Any]], int]:
+    rows = conn.execute(
+        "SELECT id, author, text FROM messages WHERE id > ? ORDER BY id ASC", (since,)
+    ).fetchall()
+    events: list[dict[str, Any]] = []
+    cursor = since
+    for row in rows:
+        mid = int(row["id"])
+        kind = _wau_classify(row["text"] or "", assignment_id)
+        if kind is not None and len(events) < _WFM_MAX_ITEMS:
+            ev: dict[str, Any] = {"kind": kind, "message_id": mid, "sender": row["author"]}
+            if kind == "review":
+                ev["decision"] = _WAU_REVIEW_RE.match(row["text"]).group(2).strip().replace(" ", "_")
+            events.append(ev)
+        cursor = mid
+    return events, cursor
+
+
+@server.tool(
+    title="Wait for workflow assignment update",
+    description=(
+        "Read-only watcher for one AI Workflow Chat assignment (workflow.sqlite opened mode=ro and query_only; "
+        "nothing is written, no schema changes). Blocks until a new room message with id > since_id relates to "
+        "the assignment: a report ('Report for assignment #N'), a question, a chief review ('Review of assignment "
+        "#N · ...'), the assignment message itself, or an @grok/@dot mention that refers to it ('Reply on "
+        "assignment #N' or 'assignment #N' in the text); or until the assignment status changes. If since_id is "
+        "omitted, watching starts at the current latest message and status. timeout_sec defaults to 20 and is "
+        "clamped to 0..600, checked in 15-second slices. Transport limits: calls through the public Cloudflare "
+        "hostname (cf-ray / cf-connecting-ip) are clamped to 85 seconds because Cloudflare Tunnel closes idle reads "
+        "after about 100 seconds; the result then has transport_limited=true, so call again with next_since_id. "
+        "Local calls and OpenAI Secure MCP Tunnel calls may wait up to 600 seconds. No progress notifications are "
+        "sent (single JSON response, no SSE). Returns "
+        '{"assignment_id","task_id","status","previous_status","status_changed","events":[{"kind","message_id","sender"}],'
+        '"next_since_id","timed_out"}. Pass next_since_id as since_id on the next call.'
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
+)
+def wait_for_assignment_update(
+    assignment_id: int,
+    since_id: int | None = None,
+    timeout_sec: int = _WFM_DEFAULT_TIMEOUT,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    args = {"assignment_id": assignment_id, "since_id": since_id, "timeout_sec": timeout_sec}
+    try:
+        security.check_emergency_stop()
+        if isinstance(assignment_id, bool) or not isinstance(assignment_id, int) or not 1 <= assignment_id <= 2**53 - 1:
+            return _error("wait_for_assignment_update", args, "assignment_id must be a positive integer", t0=t0)
+        if since_id is not None and (isinstance(since_id, bool) or not isinstance(since_id, int) or since_id < 0):
+            return _error("wait_for_assignment_update", args, "since_id must be a non-negative integer or omitted", t0=t0)
+        requested, timeout, limited = _wfm_budget(timeout_sec, ctx)
+        deadline = t0 + timeout
+        baseline_status: str | None = None
+        since = since_id
+        while True:
+            conn = _wfm_connect()
+            try:
+                row = conn.execute(
+                    "SELECT work_id, status FROM work_assignments WHERE id=?", (assignment_id,)
+                ).fetchone()
+                if row is None:
+                    return _error("wait_for_assignment_update", args, f"assignment {assignment_id} not found", t0=t0)
+                if baseline_status is None:
+                    baseline_status = row["status"]
+                    if since is None:
+                        since = int(conn.execute("SELECT COALESCE(MAX(id),0) FROM messages").fetchone()[0])
+                events, cursor = _wau_scan(conn, assignment_id, since)
+                status = row["status"]
+                task_id = int(row["work_id"])
+            finally:
+                conn.close()
+            status_changed = status != baseline_status
+            timed_out = False
+            if not events and not status_changed:
+                if deadline - time.monotonic() > 0:
+                    _wfm_poll_until_slice_end(deadline)
+                    continue
+                timed_out = True
+            result: dict[str, Any] = {
+                "assignment_id": assignment_id,
+                "task_id": task_id,
+                "status": status,
+                "previous_status": baseline_status,
+                "status_changed": status_changed,
+                "events": events,
+                "next_since_id": cursor,
+                "timed_out": timed_out,
+            }
+            if timed_out and limited:
+                result.update({
+                    "transport_limited": True,
+                    "requested_timeout_sec": requested,
+                    "effective_timeout_sec": timeout,
+                    "hint": "Returned before the Cloudflare idle timeout; call again with since_id=next_since_id to keep waiting.",
+                })
+            return _ok("wait_for_assignment_update", args, result, t0)
+    except Exception as exc:
+        return _error("wait_for_assignment_update", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
 def main() -> None:
