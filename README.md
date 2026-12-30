@@ -827,3 +827,7 @@ This server returns a single JSON response (`json_response=True`), not an SSE st
 ## Workflow mention webhooks
 
 `post_reply`, assignment reports, reviews, and assignment creation dispatch mention webhooks through the workflow app. `@grok` and `@muse` are separate targets with per-agent echo filtering, deduplication, and 5-round caps per task. The Muse target defaults to the signed local receiver on port 8766; that receiver records receipts and returns HTTP 200, but Meta Muse still polls `wait_for_mention` / `wait_for_assignment_update` unless an external Muse automation URL is configured as `MUSE_WEBHOOK_URL`. Persist the latest `since_id` cursor between polling runs and avoid overlapping assignment work.
+
+## Task extension defensive policy
+
+The MCP task extension is disabled by default and is not a public feature. It is registered only when `MCP_TASKS_EXTENSION_ENABLED=1` is explicitly set in an isolated candidate environment. Task metadata access fails closed without an authenticated caller and rejects revoked or expired fixture identities. Per-caller request and record limits, TTL expiry, redacted lifecycle audit, and restart terminalization/cleanup of abandoned or expired metadata are enforced in the candidate. Abandoned records are never resumed.

@@ -65,7 +65,7 @@ except api_auth.ApiAuthConfigError as exc:
 _api_auth_enabled = _api_keys is not None
 
 # io.modelcontextprotocol/tasks (SEP-2663): task-augmented tools/call for 2026-07-28 clients.
-_tasks_extension = mcp_tasks_ext.TasksExtension()
+_tasks_extension = mcp_tasks_ext.TasksExtension() if mcp_tasks_ext.extension_enabled() else None
 
 server = MCPServer(
     "local-dev-mcp",
@@ -82,10 +82,11 @@ server = MCPServer(
     version=VERSION,
     # Multi round-trip requestState is sealed (AES-256-GCM) and bound to the API key.
     request_state_security=mcp_mrtr.request_state_security(),
-    extensions=[_tasks_extension],
+    extensions=[_tasks_extension] if _tasks_extension is not None else [],
     middleware=[mcp_tasks_ext.legacy_initialize_middleware],
 )
-_tasks_extension.bind(lambda name, arguments: server.call_tool(name, arguments))
+if _tasks_extension is not None:
+    _tasks_extension.bind(lambda name, arguments: server.call_tool(name, arguments))
 
 
 @server.custom_route("/healthz", methods=["GET"])

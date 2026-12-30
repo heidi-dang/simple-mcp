@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import tempfile
 import time
 import unittest
@@ -30,7 +31,7 @@ def modern(method, *, caps=EXT_CAPS, request_id="req-1", **params):
 class TasksExtensionHttpTests(base.ProtocolAssertions, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.srv = base.IsolatedServer(authenticated=True, extra_keys=1)
+        cls.srv = base.IsolatedServer(authenticated=True, extra_keys=1, extra_env={"MCP_TASKS_EXTENSION_ENABLED": "1"})
 
     @classmethod
     def tearDownClass(cls):
@@ -281,20 +282,22 @@ class TaskStoreUnitTests(unittest.TestCase):
         self.assertGreaterEqual(len(a["id"]) - len("mcpt_"), 32)
         self.assertEqual(oct(self.path.stat().st_mode & 0o777), "0o600")
         reloaded = ext.TaskStore(self.path)
-        self.assertEqual(reloaded.lookup(a["id"], "api-key:a")["registry_id"], "task_0123456789abcdef")
+        abandoned = reloaded.lookup(a["id"], "api-key:a")
+        self.assertEqual(abandoned["status"], "failed")
+        self.assertIn("not resumed", abandoned["status_message"])
         for principal in ("api-key:b", None):
             with self.assertRaises(ext.MCPError) as caught:
                 reloaded.lookup(a["id"], principal)
             self.assertEqual(caught.exception.error.code, -32602)
 
     def test_expired_task_is_not_found_and_purged(self):
-        rec = self.store.create(tool="run_tests", registry_id="task_0123456789abcdef", principal=None)
+        rec = self.store.create(tool="run_tests", registry_id="task_0123456789abcdef", principal="api-key:fixture")
         with mock.patch.object(ext.time, "time", return_value=rec["created_epoch"] + ext.DEFAULT_TTL_MS / 1000 + 1):
             with self.assertRaises(ext.MCPError) as caught:
-                self.store.lookup(rec["id"], None)
+                self.store.lookup(rec["id"], "api-key:fixture")
         self.assertIn("expired", caught.exception.error.message)
         with self.assertRaises(ext.MCPError):
-            self.store.lookup(rec["id"], None)
+            self.store.lookup(rec["id"], "api-key:fixture")
 
     def test_status_mapping_and_terminal_freeze(self):
         cases = [
@@ -308,7 +311,7 @@ class TaskStoreUnitTests(unittest.TestCase):
         ]
         for registry_status, fields, expected in cases:
             with self.subTest(registry_status):
-                rec = self.store.create(tool="run_command", registry_id="task_0123456789abcdef", principal=None)
+                rec = self.store.create(tool="run_command", registry_id="task_0123456789abcdef", principal="api-key:fixture")
                 rec = self.refreshed(rec, self.registry(registry_status, **dict(fields)))
                 view = ext.detailed(rec)
                 self.assertEqual(view["status"], expected)
@@ -328,7 +331,7 @@ class TaskStoreUnitTests(unittest.TestCase):
                     self.assertEqual(ext.detailed(frozen), view)
 
     def test_missing_registry_record_fails_with_internal_error(self):
-        rec = self.store.create(tool="opencode_task", registry_id="task_0123456789abcdef", principal=None)
+        rec = self.store.create(tool="opencode_task", registry_id="task_0123456789abcdef", principal="api-key:fixture")
         view = ext.detailed(self.refreshed(rec, None))
         self.assertEqual(view["status"], "failed")
         self.assertEqual(view["error"]["code"], -32603)
@@ -351,3 +354,53 @@ class TaskStoreUnitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DefensiveControlTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="simple-mcp-defensive-")
+        self.path = Path(self.tmp.name) / "ext_tasks.json"
+        self.store = ext.TaskStore(self.path)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_disabled_by_default_and_fail_closed_identity(self):
+        self.assertFalse(ext.extension_enabled({}))
+        self.assertFalse(ext.extension_enabled({"MCP_TASKS_EXTENSION_ENABLED": "0"}))
+        self.assertTrue(ext.extension_enabled({"MCP_TASKS_EXTENSION_ENABLED": "1"}))
+        for principal, identity in [
+            (None, None),
+            ("api-key:a", {"principal": "api-key:a", "revoked": True}),
+            ("api-key:a", {"principal": "api-key:a", "expires_epoch": 1}),
+            ("api-key:a", {"principal": "api-key:b"}),
+        ]:
+            with self.assertRaises(ext.MCPError):
+                self.store.create(tool="run_command", registry_id="task_0123456789abcdef", principal=principal, identity=identity)
+
+    def test_per_caller_request_and_record_limits_and_redacted_audit(self):
+        with mock.patch.object(ext, "MAX_RECORDS_PER_CALLER", 2):
+            self.store.create(tool="run_command", registry_id="task_0123456789abcdef", principal="api-key:secret-fixture")
+            self.store.create(tool="run_command", registry_id="task_0123456789abcdef", principal="api-key:secret-fixture")
+            with self.assertRaises(ext.MCPError):
+                self.store.create(tool="run_command", registry_id="task_0123456789abcdef", principal="api-key:secret-fixture")
+        with mock.patch.object(ext, "MAX_REQUESTS_PER_CALLER", 1):
+            store = ext.TaskStore(Path(self.tmp.name) / "rate.json")
+            store.check_request("api-key:rate")
+            with self.assertRaises(ext.MCPError):
+                store.check_request("api-key:rate")
+        audit = self.store.audit_path.read_text(encoding="utf-8")
+        self.assertIn('"event": "created"', audit)
+        self.assertNotIn("secret-fixture", audit)
+        self.assertNotIn("task_0123456789abcdef", audit)
+
+    def test_restart_discards_expired_and_terminalizes_abandoned(self):
+        abandoned = self.store.create(tool="run_command", registry_id="task_0123456789abcdef", principal="api-key:a")
+        expired = self.store.create(tool="run_command", registry_id="task_0123456789abcdef", principal="api-key:a")
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data[expired["id"]]["created_epoch"] -= ext.DEFAULT_TTL_MS / 1000 + 1
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        reloaded = ext.TaskStore(self.path)
+        self.assertEqual(reloaded.lookup(abandoned["id"], "api-key:a")["status"], "failed")
+        with self.assertRaises(ext.MCPError):
+            reloaded.lookup(expired["id"], "api-key:a")

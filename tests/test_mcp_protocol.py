@@ -50,7 +50,7 @@ def legacy(method: str = "tools/list", **params):
 
 
 class IsolatedServer:
-    def __init__(self, authenticated: bool, *, cache=MISSING, fixtures=False, extra_keys=0):
+    def __init__(self, authenticated: bool, *, cache=MISSING, fixtures=False, extra_keys=0, extra_env=None):
         self.tmp = tempfile.TemporaryDirectory(prefix="simple-mcp-protocol-")
         self.home = Path(self.tmp.name)
         self.key = secrets.token_urlsafe(32)
@@ -80,7 +80,7 @@ class IsolatedServer:
                     }),
                     encoding="utf-8",
                 )
-            env = dict(os.environ, HOME=str(self.home), PYTHONDONTWRITEBYTECODE="1")
+            env = dict(os.environ, HOME=str(self.home), PYTHONDONTWRITEBYTECODE="1", **(extra_env or {}))
             env.pop("XDG_CONFIG_HOME", None)
             env.pop("XDG_STATE_HOME", None)
             self.log = open(self.home / "server.log", "w+b")

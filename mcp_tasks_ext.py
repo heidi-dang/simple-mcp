@@ -23,7 +23,9 @@ Design:
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import secrets
 import threading
 import time
@@ -50,6 +52,10 @@ STORE_PATH_NAME = "ext_tasks.json"
 DEFAULT_TTL_MS = 24 * 60 * 60 * 1000
 POLL_INTERVAL_MS = 2000
 MAX_RECORDS = 500
+MAX_RECORDS_PER_CALLER = 50
+MAX_REQUESTS_PER_CALLER = 60
+REQUEST_WINDOW_SECONDS = 60
+EXTENSION_ENABLED_ENV = "MCP_TASKS_EXTENSION_ENABLED"
 RESULT_TAIL_LINES = 200
 RESULT_TAIL_BYTES = 65536
 TERMINAL = frozenset({"completed", "failed", "cancelled"})
@@ -111,6 +117,23 @@ def _not_found(detail: str = "Task not found") -> MCPError:
     return MCPError(code=INVALID_PARAMS, message=f"Failed to retrieve task: {detail}")
 
 
+def extension_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """Public task extension is disabled unless explicitly enabled."""
+    return (os.environ if env is None else env).get(EXTENSION_ENABLED_ENV) == "1"
+
+
+def _validate_identity(principal: str | None, identity: Mapping[str, Any] | None = None) -> str:
+    if not principal:
+        raise _not_found("Authenticated caller required")
+    if identity is not None:
+        if identity.get("principal") != principal or identity.get("revoked"):
+            raise _not_found("Authenticated caller required")
+        expires = identity.get("expires_epoch")
+        if expires is not None and time.time() >= float(expires):
+            raise _not_found("Authenticated caller required")
+    return principal
+
+
 def client_declares_extension(ctx: Any) -> bool:
     capabilities = getattr(getattr(ctx, "session", None), "client_capabilities", None)
     declared = getattr(capabilities, "extensions", None)
@@ -168,6 +191,8 @@ class TaskStore:
         self.path = path or (security.STATE / STORE_PATH_NAME)
         self._lock = threading.RLock()
         self._records: dict[str, dict[str, Any]] | None = None
+        self._requests: dict[str, list[float]] = {}
+        self.audit_path = self.path.with_name("ext_tasks_audit.jsonl")
 
     def _load_locked(self) -> dict[str, dict[str, Any]]:
         if self._records is None:
@@ -176,6 +201,16 @@ class TaskStore:
             except (OSError, ValueError):
                 data = {}
             self._records = {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+            now = time.time()
+            changed = False
+            for key, rec in list(self._records.items()):
+                if self._expired(rec, now):
+                    self._records.pop(key, None); changed = True; self._audit("expired_cleanup", rec)
+                elif not rec.get("final"):
+                    rec.update(status="failed", status_message="Abandoned after restart; not resumed", last_updated=_iso(now), final={"error": {"code": INTERNAL_ERROR, "message": "Abandoned after restart; not resumed"}})
+                    changed = True; self._audit("abandoned_terminalized", rec)
+            if changed:
+                security.atomic_write_json(self.path, self._records)
         return self._records
 
     def _save_locked(self) -> None:
@@ -194,10 +229,30 @@ class TaskStore:
             for key in done[: len(records) - MAX_RECORDS + 1]:
                 records.pop(key, None)
 
-    def create(self, *, tool: str, registry_id: str, principal: str | None) -> dict[str, Any]:
+    def _audit(self, event: str, rec: Mapping[str, Any]) -> None:
+        entry = {"event": event, "time": _iso(), "task": hashlib.sha256(str(rec.get("id", "")).encode()).hexdigest()[:16], "caller": hashlib.sha256(str(rec.get("principal", "")).encode()).hexdigest()[:16], "tool": rec.get("tool"), "status": rec.get("status")}
+        self.audit_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.audit_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try: os.write(fd, (json.dumps(entry, sort_keys=True) + "\n").encode())
+        finally: os.close(fd)
+
+    def check_request(self, principal: str | None, identity: Mapping[str, Any] | None = None) -> str:
+        principal = _validate_identity(principal, identity)
+        now = time.time()
+        with self._lock:
+            recent = [t for t in self._requests.get(principal, []) if now - t < REQUEST_WINDOW_SECONDS]
+            if len(recent) >= MAX_REQUESTS_PER_CALLER:
+                raise _not_found("Per-caller request limit exceeded")
+            recent.append(now); self._requests[principal] = recent
+        return principal
+
+    def create(self, *, tool: str, registry_id: str, principal: str | None, identity: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        principal = self.check_request(principal, identity)
         now = time.time()
         with self._lock:
             self._prune_locked(now)
+            if sum(1 for r in self._load_locked().values() if r.get("principal") == principal) >= MAX_RECORDS_PER_CALLER:
+                raise _not_found("Per-caller record limit exceeded")
             task_id = "mcpt_" + secrets.token_urlsafe(24)
             rec = {
                 "id": task_id,
@@ -215,10 +270,12 @@ class TaskStore:
             }
             self._load_locked()[task_id] = rec
             self._save_locked()  # Durable before the CreateTaskResult is sent.
+            self._audit("created", rec)
             return dict(rec)
 
-    def lookup(self, task_id: str, principal: str | None) -> dict[str, Any]:
+    def lookup(self, task_id: str, principal: str | None, identity: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Return the caller's record or raise -32602 (unknown, expired, or another principal's)."""
+        principal = self.check_request(principal, identity)
         now = time.time()
         with self._lock:
             records = self._load_locked()
@@ -227,7 +284,7 @@ class TaskStore:
                 raise _not_found()
             if self._expired(rec, now):
                 records.pop(task_id, None)
-                self._save_locked()
+                self._save_locked(); self._audit("expired_cleanup", rec)
                 raise _not_found("Task has expired")
             return rec
 
@@ -255,6 +312,7 @@ class TaskStore:
                 rec["final"] = final or {"status": status}
             if changed or rec.get("final"):
                 self._save_locked()
+                if status in TERMINAL: self._audit("terminal", rec)
             return rec
 
     def mark_cancel_requested(self, rec: dict[str, Any]) -> None:
@@ -263,7 +321,7 @@ class TaskStore:
                 rec["cancel_requested"] = True
                 rec["status_message"] = "Cancellation requested"
                 rec["last_updated"] = _iso()
-                self._save_locked()
+                self._save_locked(); self._audit("cancel_requested", rec)
 
 
 def detailed(rec: dict[str, Any]) -> dict[str, Any]:
@@ -371,6 +429,7 @@ class TasksExtension(Extension):
         arguments = augmentation_arguments(params.name, params.arguments)
         if arguments is None:
             return await call_next(ctx)
+        principal = _validate_identity(mcp_mrtr.api_key_principal(ctx))
         try:
             started = await self._call_tool(params.name, arguments)
         except ToolError:
@@ -382,7 +441,7 @@ class TasksExtension(Extension):
                 return await call_next(ctx)  # Nothing started: keep the synchronous behaviour.
             return started
         rec = await anyio.to_thread.run_sync(
-            lambda: self.store.create(tool=params.name, registry_id=registry_id, principal=mcp_mrtr.api_key_principal(ctx))
+            lambda: self.store.create(tool=params.name, registry_id=registry_id, principal=principal)
         )
         return create_task_result(rec)
 
