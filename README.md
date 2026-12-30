@@ -325,6 +325,41 @@ Behaviour and errors:
   restart; the client restarts the request.
 
 
+### Tasks extension (`io.modelcontextprotocol/tasks`)
+
+Protocol `2026-07-28` moves tasks out of the core spec into an official extension
+(SEP-2663, implemented in `mcp_tasks_ext.py` on the MCP SDK's `Extension` API).
+`server/discover` advertises `capabilities.extensions["io.modelcontextprotocol/tasks"] = {}`.
+
+- **Server-directed task creation:** when a `2026-07-28` request declares the extension in
+  `_meta["io.modelcontextprotocol/clientCapabilities"].extensions`, `tools/call` for
+  `run_command`/`run_tests` with `timeout >= 60` (and without `background`/`idempotency_key`)
+  and for `opencode_task` returns `{"resultType": "task", "taskId", "status": "working",
+  "createdAt", "lastUpdatedAt", "ttlMs": 86400000, "pollIntervalMs": 2000}`. Everything else,
+  clients that did not declare the extension, and all legacy clients get the unchanged
+  synchronous result. The removed `2025-11-25` `task` request param is ignored.
+- **Bridged to the durable registry:** the tool's own background mode starts the process in
+  `tasks.py`; an extension record (`~/.local/state/local-mcp/ext_tasks.json`, mode 0600) maps an
+  unguessable `mcpt_...` id to the registry `task_...` id and to the API key that created it.
+  `task_status`/`wait_for_task`/`cancel_task` keep working on the registry id.
+- **`tasks/get`** returns the task with `resultType: "complete"`: `working` (queued/running);
+  `completed` with `result` = the `CallToolResult` (`structuredContent`: `ok`, `exit_code`,
+  `timed_out`, `output` tail, ...) for exit 0, non-zero exit and timeout alike (tool-level
+  failures are not `failed`); `cancelled`; `failed` with `error` `-32603` only when the run was
+  interrupted by a restart or its registry record is gone. Terminal states never change.
+- **`tasks/cancel`** is an ack-only empty result (cooperative); a working task is killed through
+  the registry and becomes `cancelled`, a terminal task is left as it is. **`tasks/update`** is
+  acknowledged; these tools never enter `input_required`, so all `inputResponses` are ignored.
+- **Errors:** unknown, expired or another API key's `taskId` -> `-32602` (`Failed to retrieve task:
+  Task not found`); a request whose capabilities do not declare the extension (including clients
+  declaring only the legacy `capabilities.tasks`) -> `-32021` with `data.requiredCapabilities`;
+  `Mcp-Name` must equal `params.taskId` -> else `-32020`; malformed params -> `-32602`.
+- **Removed legacy surface:** `tasks/result` and `tasks/list` answer `-32601` (HTTP 404) in
+  `2026-07-28` even with an `Mcp-Name` header, as do the removed `initialize`, `ping`,
+  `logging/setLevel` and `resources/(un)subscribe` (SDK behaviour). Under legacy protocol
+  versions every `tasks/*` method answers `-32601`, the extension is not advertised in the
+  `initialize` result, and no legacy `capabilities.tasks`/`execution.taskSupport` is advertised.
+
 ### ChatGPT / OpenAI Secure MCP Tunnel (optional)
 
 1. Install the official OpenAI `tunnel-client` binary at `~/.local/bin/tunnel-client`.
@@ -686,7 +721,7 @@ Manual start without systemd:
 ## Development & testing
 
 ```bash
-python3 -m py_compile server.py security.py api_auth.py mcp_protocol.py mcp_mrtr.py tasks.py rootfs.py terminals.py projects.py mcpctl test_tools.py check-tunnel-env tests/*.py
+python3 -m py_compile server.py security.py api_auth.py mcp_protocol.py mcp_mrtr.py mcp_tasks_ext.py tasks.py rootfs.py terminals.py projects.py mcpctl test_tools.py check-tunnel-env tests/*.py
 bash -n install.sh uninstall.sh cloudflared-run
 ~/.local/share/local-mcp/venv/bin/python -m pip install --require-hashes -r requirements.txt
 ~/.local/share/local-mcp/venv/bin/python -m unittest discover -s tests -v
@@ -697,7 +732,7 @@ CI runs the same dependency installation, syntax checks, and test suite on Pytho
 `.github/workflows/ci.yml`.
 
 The automated `tests/` suite covers `2026-07-28` discovery, modern and legacy MCP tool calls, all 32
-tools, multi round-trip requests (`ask_user`), task idempotency, rolling-tail output, restart adoption, whole-cgroup killing of escaped
+tools, multi round-trip requests (`ask_user`), the tasks extension (`tasks/get`/`update`/`cancel`), task idempotency, rolling-tail output, restart adoption, whole-cgroup killing of escaped
 children, static Bearer/API-key auth (401 challenges for missing/wrong keys, no OAuth metadata
 bypass, public host header, authenticated MCP session), and the Cloudflare launcher. It uses isolated
 temporary `HOME` directories and does not touch your live config/state.

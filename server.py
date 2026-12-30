@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import api_auth
 import mcp_mrtr
 import mcp_protocol
+import mcp_tasks_ext
 import projects
 import security
 import tasks
@@ -63,6 +64,9 @@ except api_auth.ApiAuthConfigError as exc:
     raise SystemExit(f"API key auth configuration error ({api_auth.AUTH_CONFIG_PATH}): {exc}") from exc
 _api_auth_enabled = _api_keys is not None
 
+# io.modelcontextprotocol/tasks (SEP-2663): task-augmented tools/call for 2026-07-28 clients.
+_tasks_extension = mcp_tasks_ext.TasksExtension()
+
 server = MCPServer(
     "local-dev-mcp",
     instructions=(
@@ -78,7 +82,10 @@ server = MCPServer(
     version=VERSION,
     # Multi round-trip requestState is sealed (AES-256-GCM) and bound to the API key.
     request_state_security=mcp_mrtr.request_state_security(),
+    extensions=[_tasks_extension],
+    middleware=[mcp_tasks_ext.legacy_initialize_middleware],
 )
+_tasks_extension.bind(lambda name, arguments: server.call_tool(name, arguments))
 
 
 @server.custom_route("/healthz", methods=["GET"])

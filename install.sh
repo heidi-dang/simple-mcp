@@ -311,6 +311,8 @@ for spec in \
   "rootfs.py:0755" \
   "api_auth.py:0644" \
   "mcp_protocol.py:0644" \
+  "mcp_mrtr.py:0644" \
+  "mcp_tasks_ext.py:0644" \
   "mcpctl:0755" \
   "check-tunnel-env:0755" \
   "cloudflared-run:0755" \
@@ -331,6 +333,7 @@ ln -sf "$INSTALL_DIR/mcpctl" "$BIN_DIR/mcpctl" || die "failed to link mcpctl"
 
 "$VENV_DIR/bin/python" -m py_compile \
   "$INSTALL_DIR/server.py" "$INSTALL_DIR/security.py" "$INSTALL_DIR/api_auth.py" "$INSTALL_DIR/mcp_protocol.py" \
+  "$INSTALL_DIR/mcp_mrtr.py" "$INSTALL_DIR/mcp_tasks_ext.py" \
   "$INSTALL_DIR/tasks.py" "$INSTALL_DIR/terminals.py" "$INSTALL_DIR/projects.py" \
   "$INSTALL_DIR/rootfs.py" "$INSTALL_DIR/mcpctl" "$INSTALL_DIR/check-tunnel-env" \
   "$INSTALL_DIR/test_tools.py" \

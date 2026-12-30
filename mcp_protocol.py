@@ -90,6 +90,12 @@ def _rejection(message: dict[str, Any], version_header: str | None, headers: Map
     return None
 
 
+# SEP-2663 removed these 2025-11-25 task methods from the tasks extension; a
+# 2026-07-28 client calling them MUST get -32601 (Method not found), even when it
+# sends the Mcp-Name header it uses for the remaining tasks/* methods.
+REMOVED_TASK_METHODS = frozenset({"tasks/result", "tasks/list"})
+
+
 CACHEABLE_RESPONSE_METHODS = (
     "tools/list",
     "prompts/list",
@@ -189,6 +195,9 @@ class ProtocolMetadataMiddleware:
         if methods and methods[0] != method:
             return InboundLadderRejection(code=HEADER_MISMATCH, message="Mcp-Method header does not match the request body's method")
 
+        if method in REMOVED_TASK_METHODS:
+            # Let the method lookup answer -32601 whatever Mcp-Name a legacy-minded client sent.
+            return None
         name_key = NAME_BEARING_METHODS.get(method)
         if name_key is None:
             lowlevel = getattr(self.mcp_server, "_lowlevel_server", self.mcp_server)
