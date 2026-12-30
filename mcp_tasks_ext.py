@@ -53,6 +53,7 @@ DEFAULT_TTL_MS = 24 * 60 * 60 * 1000
 POLL_INTERVAL_MS = 2000
 MAX_RECORDS = 500
 MAX_RECORDS_PER_CALLER = 50
+MAX_ACTIVE_PER_CALLER = 5
 MAX_REQUESTS_PER_CALLER = 60
 REQUEST_WINDOW_SECONDS = 60
 EXTENSION_ENABLED_ENV = "MCP_TASKS_EXTENSION_ENABLED"
@@ -237,7 +238,11 @@ class TaskStore:
         finally: os.close(fd)
 
     def check_request(self, principal: str | None, identity: Mapping[str, Any] | None = None) -> str:
-        principal = _validate_identity(principal, identity)
+        try:
+            principal = _validate_identity(principal, identity)
+        except MCPError:
+            self._audit("denied", {"principal": principal or "", "status": "denied"})
+            raise
         now = time.time()
         with self._lock:
             recent = [t for t in self._requests.get(principal, []) if now - t < REQUEST_WINDOW_SECONDS]
@@ -246,8 +251,18 @@ class TaskStore:
             recent.append(now); self._requests[principal] = recent
         return principal
 
-    def create(self, *, tool: str, registry_id: str, principal: str | None, identity: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    def admit(self, principal: str | None, identity: Mapping[str, Any] | None = None) -> str:
         principal = self.check_request(principal, identity)
+        with self._lock:
+            records = [r for r in self._load_locked().values() if r.get("principal") == principal]
+            if len(records) >= MAX_RECORDS_PER_CALLER:
+                raise _not_found("Per-caller record limit exceeded")
+            if sum(1 for r in records if not r.get("final")) >= MAX_ACTIVE_PER_CALLER:
+                raise _not_found("Per-caller active concurrency limit exceeded")
+        return principal
+
+    def create(self, *, tool: str, registry_id: str, principal: str | None, identity: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        principal = _validate_identity(principal, identity)
         now = time.time()
         with self._lock:
             self._prune_locked(now)
@@ -286,6 +301,7 @@ class TaskStore:
                 records.pop(task_id, None)
                 self._save_locked(); self._audit("expired_cleanup", rec)
                 raise _not_found("Task has expired")
+            self._audit("retrieved", rec)
             return rec
 
     def refresh(self, rec: dict[str, Any]) -> dict[str, Any]:
@@ -312,6 +328,7 @@ class TaskStore:
                 rec["final"] = final or {"status": status}
             if changed or rec.get("final"):
                 self._save_locked()
+                self._audit("transition", rec)
                 if status in TERMINAL: self._audit("terminal", rec)
             return rec
 
@@ -379,8 +396,9 @@ ToolCaller = Callable[[str, dict[str, Any]], Awaitable[Any]]
 class TasksExtension(Extension):
     identifier = EXTENSION_ID
 
-    def __init__(self, store: TaskStore | None = None) -> None:
+    def __init__(self, store: TaskStore | None = None, identity_provider: Callable[[str | None], Mapping[str, Any] | None] | None = None) -> None:
         self.store = store or TaskStore()
+        self.identity_provider = identity_provider
         self._call_tool: ToolCaller | None = None
 
     def bind(self, call_tool: ToolCaller) -> None:
@@ -394,9 +412,13 @@ class TasksExtension(Extension):
             CANCEL_TASK.server_binding(self._cancel, protocol_versions=modern),
         ]
 
+    def _identity(self, principal: str | None) -> Mapping[str, Any] | None:
+        return self.identity_provider(principal) if self.identity_provider else None
+
     def _authorized(self, ctx: Any, task_id: str) -> dict[str, Any]:
         require_client_extension(ctx, EXTENSION_ID)  # -32021 for non-declaring clients
-        return self.store.lookup(task_id, mcp_mrtr.api_key_principal(ctx))
+        principal = mcp_mrtr.api_key_principal(ctx)
+        return self.store.lookup(task_id, principal, self._identity(principal))
 
     async def _get(self, ctx: Any, params: TaskIdParams) -> dict[str, Any]:
         rec = self._authorized(ctx, params.task_id)
@@ -406,7 +428,8 @@ class TasksExtension(Extension):
     async def _update(self, ctx: Any, params: UpdateTaskParams) -> dict[str, Any]:
         # These tasks never enter input_required, so no inputResponses key is ever
         # outstanding; SEP-2663 says to ignore such responses and acknowledge.
-        self._authorized(ctx, params.task_id)
+        rec = self._authorized(ctx, params.task_id)
+        self.store._audit("updated", rec)
         return {"resultType": "complete"}
 
     async def _cancel(self, ctx: Any, params: TaskIdParams) -> dict[str, Any]:
@@ -429,7 +452,9 @@ class TasksExtension(Extension):
         arguments = augmentation_arguments(params.name, params.arguments)
         if arguments is None:
             return await call_next(ctx)
-        principal = _validate_identity(mcp_mrtr.api_key_principal(ctx))
+        principal = mcp_mrtr.api_key_principal(ctx)
+        identity = self._identity(principal)
+        principal = self.store.admit(principal, identity)
         try:
             started = await self._call_tool(params.name, arguments)
         except ToolError:
@@ -441,7 +466,7 @@ class TasksExtension(Extension):
                 return await call_next(ctx)  # Nothing started: keep the synchronous behaviour.
             return started
         rec = await anyio.to_thread.run_sync(
-            lambda: self.store.create(tool=params.name, registry_id=registry_id, principal=principal)
+            lambda: self.store.create(tool=params.name, registry_id=registry_id, principal=principal, identity=identity)
         )
         return create_task_result(rec)
 

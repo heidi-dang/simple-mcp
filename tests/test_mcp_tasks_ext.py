@@ -404,3 +404,60 @@ class DefensiveControlTests(unittest.TestCase):
         self.assertEqual(reloaded.lookup(abandoned["id"], "api-key:a")["status"], "failed")
         with self.assertRaises(ext.MCPError):
             reloaded.lookup(expired["id"], "api-key:a")
+
+
+class MockTransportControlTests(unittest.IsolatedAsyncioTestCase):
+    def ctx(self, token="fixture-token"):
+        import types
+        return types.SimpleNamespace(
+            protocol_version="2026-07-28",
+            session=types.SimpleNamespace(client_capabilities=types.SimpleNamespace(extensions={EXT: {}})),
+            request=types.SimpleNamespace(headers=types.SimpleNamespace(raw=[(b"authorization", f"Bearer {token}".encode())])),
+        )
+
+    async def test_revocation_expiry_admission_and_audit_each_operation(self):
+        import hashlib
+        principal = "api-key:" + hashlib.sha256(b"fixture-token").hexdigest()
+        state = {"identity": {"principal": principal}}
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ext.TaskStore(Path(tmp) / "ext_tasks.json")
+            extension = ext.TasksExtension(store, identity_provider=lambda p: state["identity"])
+            calls = []
+            async def mock_call(name, arguments):
+                calls.append((name, arguments))
+                return type("R", (), {"structured_content": {"ok": True, "task_id": "task_0123456789abcdef"}})()
+            extension.bind(mock_call)
+            params = ext.CallToolRequestParams(name="run_command", arguments={"command": "inert", "timeout": 60})
+            created = await extension.intercept_tool_call(params, self.ctx(), lambda ctx: None)
+            self.assertEqual(len(calls), 1)
+            task_id = created["taskId"]
+            with mock.patch.object(tasks, "get_status", return_value={"id": "task_0123456789abcdef", "status": "running", "exit_code": None, "output_tail": "", "cwd": "/fixture", "command": "inert"}):
+                await extension._get(self.ctx(), ext.TaskIdParams(task_id=task_id))
+            await extension._update(self.ctx(), ext.UpdateTaskParams(task_id=task_id, input_responses={}))
+            for identity in ({"principal": principal, "revoked": True}, {"principal": principal, "expires_epoch": 1}):
+                state["identity"] = identity
+                for operation in (
+                    lambda: extension._get(self.ctx(), ext.TaskIdParams(task_id=task_id)),
+                    lambda: extension._update(self.ctx(), ext.UpdateTaskParams(task_id=task_id, input_responses={})),
+                    lambda: extension._cancel(self.ctx(), ext.TaskIdParams(task_id=task_id)),
+                    lambda: extension.intercept_tool_call(params, self.ctx(), lambda ctx: None),
+                ):
+                    with self.assertRaises(ext.MCPError):
+                        await operation()
+            self.assertEqual(len(calls), 1)  # admission denied before mock side effects
+            state["identity"] = {"principal": principal}
+            with mock.patch.object(tasks, "cancel_task", return_value={}), mock.patch.object(tasks, "get_status", return_value={"id": "task_0123456789abcdef", "status": "running", "exit_code": None, "output_tail": "", "cwd": "/fixture", "command": "inert"}):
+                await extension._cancel(self.ctx(), ext.TaskIdParams(task_id=task_id))
+            audit = store.audit_path.read_text(encoding="utf-8")
+            for event in ("created", "retrieved", "updated", "denied", "cancel_requested"):
+                self.assertIn(f'"event": "{event}"', audit)
+            self.assertNotIn("fixture-token", audit)
+
+    def test_active_concurrency_distinct_from_retained_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ext.TaskStore(Path(tmp) / "ext_tasks.json")
+            with mock.patch.object(ext, "MAX_ACTIVE_PER_CALLER", 1), mock.patch.object(ext, "MAX_RECORDS_PER_CALLER", 10):
+                store.create(tool="run_command", registry_id="task_0123456789abcdef", principal="api-key:a")
+                with self.assertRaises(ext.MCPError):
+                    store.admit("api-key:a")
+                self.assertEqual(store.admit("api-key:b"), "api-key:b")
