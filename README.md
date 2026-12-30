@@ -18,6 +18,39 @@ key (or an OpenAI Secure MCP Tunnel).
 
 ---
 
+## Authenticated remote coding (development candidate)
+
+`remote_server.py` is a **separate** OAuth-protected MCP server providing direct source
+file creation, editing, directory management, development command execution, builds,
+tests, dependency installation and scoped Git operations. It does not replace or
+weaken the existing unrestricted local server.
+
+Remote access is **disabled until configured**. Its standalone service listens on
+`127.0.0.1:8766` (change with `remote_dev_port` in `config.json`) and requires a
+working `remote-auth.json` GitHub OAuth configuration. Set exact dedicated project roots in
+`~/.config/local-mcp/config.json`:
+
+```json
+{
+  "remote_dev_roots": ["/home/your-user/Workspace/approved-project"],
+  "remote_dev_port": 8766
+}
+```
+
+Start the dedicated unit after GitHub OAuth is configured, and map the Cloudflare
+Tunnel to `http://127.0.0.1:8766`, **not** the unrestricted local port `8765`.
+Use the public hostname in `remote-auth.json.public_url` (and set its GitHub OAuth callback
+accordingly). The remote service uses `~/.config/local-mcp/remote-auth.json` and
+`~/.local/state/local-mcp/remote-oauth.json` independently of the local service. Without OAuth or an explicit root allowlist, the remote service refuses
+to start. The local service can remain on `8765` and retain its established clients.
+
+**Security limitation:** remote shell/Git execution uses Bubblewrap with only the
+approved project mounted for writing and the system runtime read-only. It refuses
+to run if the host does not permit Bubblewrap namespaces; this host currently
+rejects Bubblewrap namespace creation. Direct file create/edit remains available.
+Before enabling public access, verify OS isolation, per-project ownership, OAuth
+and actual authenticated MCP tool calls. Never tunnel the unrestricted local port.
+
 ## Latest update
 
 - **Cloudflare public endpoint + static Bearer/API key auth**: optional `cloudflared` systemd unit
@@ -830,5 +863,5 @@ This server returns a single JSON response (`json_response=True`), not an SSE st
 
 ## Task extension defensive policy
 
-The MCP task extension is disabled by default and is not a public feature. It is installed but registered only when `MCP_TASKS_EXTENSION_ENABLED=1` is explicitly set for direct loopback use; the live unit sets it to `0`, and Cloudflare/tunnel-forwarded requests are denied task augmentation/methods and do not receive the discover advertisement. Task metadata access fails closed without an authenticated caller and rejects revoked or expired fixture identities. Per-caller request and record limits, TTL expiry, redacted lifecycle audit, and restart terminalization/cleanup of abandoned or expired metadata are enforced in the candidate. Abandoned records are never resumed.
+The MCP task extension is disabled by default and is not a public feature. It is installed but registered only when `MCP_TASKS_EXTENSION_ENABLED=1` is explicitly set for direct loopback use; the live unit enables direct loopback use, and Cloudflare/tunnel-forwarded requests are denied task augmentation/methods and do not receive the discover advertisement. Task metadata access fails closed without an authenticated caller and rejects revoked or expired fixture identities. Per-caller request and record limits, TTL expiry, redacted lifecycle audit, and restart terminalization/cleanup of abandoned or expired metadata are enforced in the candidate. Abandoned records are never resumed.
 Public mode is denied even if the generic opt-in is requested: `MCP_TASKS_PUBLIC_MODE=1` forces the extension off. Real privileged integration remains unqualified/no-go.
