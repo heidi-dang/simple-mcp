@@ -3069,6 +3069,7 @@ def build_app() -> Any:
     # Starlette instantiates middleware lazily; reject invalid cache settings at startup.
     cache = CFG.get("cache", {})
     mcp_protocol.parse_cache_config(cache)
+    app.add_middleware(presentation_certificate.PresentationSchemaMiddleware)
     app.add_middleware(
         mcp_protocol.ProtocolMetadataMiddleware,
         mcp_server=server,

@@ -94,3 +94,31 @@ def tool_result(payload):
         err={"code":code,"error":reason}
         return {"content":[{"type":"text","text":json.dumps(err,separators=(',',':'))}],
                 "structuredContent":err,"isError":True}
+
+
+class PresentationSchemaMiddleware:
+    """Reject schema-invalid presentation tool calls before SDK argument stripping."""
+    def __init__(self, app): self.app=app
+    async def __call__(self, scope, receive, send):
+        if scope.get('type')!='http' or scope.get('path')!='/mcp' or scope.get('method')!='POST':
+            return await self.app(scope,receive,send)
+        chunks=[];more=True
+        while more:
+            msg=await receive();chunks.append(msg.get('body',b''));more=msg.get('more_body',False)
+        raw=b''.join(chunks)
+        async def replay():
+            return {'type':'http.request','body':raw,'more_body':False}
+        try:
+            payload=json.loads(raw)
+            params=payload.get('params') or {}
+            if payload.get('method')=='tools/call' and params.get('name')=='presentation_ambiguity_certificate':
+                from jsonschema import Draft202012Validator
+                errors=sorted(Draft202012Validator(INPUT_SCHEMA).iter_errors(params.get('arguments')),key=lambda e:list(e.path))
+                if errors:
+                    body=json.dumps({'jsonrpc':'2.0','id':payload.get('id'),'error':{'code':-32602,'message':'Invalid params: '+errors[0].message}}).encode()
+                    await send({'type':'http.response.start','status':400,'headers':[(b'content-type',b'application/json'),(b'content-length',str(len(body)).encode())]})
+                    await send({'type':'http.response.body','body':body})
+                    return
+        except Exception:
+            pass
+        return await self.app(scope,replay,send)
