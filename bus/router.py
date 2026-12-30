@@ -4,6 +4,8 @@ from datetime import datetime,timezone
 from pathlib import Path
 import httpx
 from .event_log import BusEventLog
+from .github_client import post_pr_comment
+from .protocol import format_bus_message
 log=logging.getLogger('pr-bus-router')
 DEFAULT_GROK_WEBHOOK_URL='https://api2.cursor.sh/automations/webhook/2f8d91aa-d2a0-566b-b2af-824be80289f4'
 DEFAULT_GROK_SECRET_FILE='/home/asus/.config/ai-workflow-chat/grok-webhook.secret'
@@ -27,6 +29,9 @@ async def dispatch(message,event:dict,delivery_id:str|None=None)->None:
             else:
                 log.info('bus dispatch ignored target=%s delivery=%s',target,delivery_id);return
         status='dispatched' if 200<=r.status_code<300 else 'failed'
+        if target=='grok' and status=='dispatched' and os.environ.get('GITHUB_TOKEN') and message.round<message.max_rounds:
+            reply=format_bus_message('grok','human','OK — Grok received the PR bus ping.',assignment=message.assignment,round=message.round+1,max_rounds=message.max_rounds)
+            posted=await post_pr_comment(reply);print(f"bus reply target=grok comment_id={posted.get('id')} url={posted.get('html_url')}",flush=True)
         log.warning('bus dispatch target=%s delivery=%s http_status=%s body=%r',target,delivery_id,r.status_code,r.text[:300])
         print(f'bus dispatch target={target} delivery={delivery_id} http_status={r.status_code} body={r.text[:300]!r}',flush=True)
     except Exception as exc:
