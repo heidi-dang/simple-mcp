@@ -27,4 +27,4 @@
 - New revision inventory and counts are recorded in the formal report; sanitized actual loopback runner output is preserved in `docs/assignment5-loopback-runner-output.txt`.
 - Ordinary HTTP rate accumulation, SIGKILL termination/restart of disposable non-executing process, direct disposable DB expired-row removal, and audit coverage are asserted.
 - No release activation; actual MCP execution remains no-go/unqualified.
-- New revision: 144 declaration occurrences, 149 collected executions, 5 inherited repeats. Loopback 13/13; full 149/149; exit 0.
+- New revision: 144 declaration occurrences including async tests, 149 collected executions, 5 inherited repeats. Loopback 13/13; full 149/149; exit 0.
