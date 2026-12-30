@@ -146,6 +146,7 @@ class _FakeGitHub(BaseHTTPRequestHandler):
 
 class GitHubOAuthIntegrationTests(unittest.TestCase):
     server_script = "server.py"
+    auth_filename = "auth.json"
     @classmethod
     def setUpClass(cls) -> None:
         cls._tmp = tempfile.TemporaryDirectory(prefix="simple-mcp-oauth-")
@@ -186,8 +187,8 @@ class GitHubOAuthIntegrationTests(unittest.TestCase):
                 "orgs_url": f"{gh}/user/orgs",
             },
         }
-        (config_dir / "auth.json").write_text(json.dumps(auth), encoding="utf-8")
-        os.chmod(config_dir / "auth.json", 0o600)
+        (config_dir / cls.auth_filename).write_text(json.dumps(auth), encoding="utf-8")
+        os.chmod(config_dir / cls.auth_filename, 0o600)
 
         env = dict(os.environ)
         env["HOME"] = str(cls.home)
@@ -447,6 +448,14 @@ class GitHubOAuthIntegrationTests(unittest.TestCase):
 
 class RemoteOAuthIntegrationTests(GitHubOAuthIntegrationTests):
     server_script = "remote_server.py"
+    auth_filename = "remote-auth.json"
+
+    def test_independent_token_storage(self):
+        self._full_login()
+        state = self.home / ".local" / "state" / "local-mcp"
+        self.assertTrue((state / "remote-oauth.json").is_file())
+        self.assertFalse((state / "oauth.json").exists())
+        self.assertFalse((self.home / ".config" / "local-mcp" / "auth.json").exists())
 
     def test_authenticated_source_editing(self):
         token = self._full_login()["access_token"]

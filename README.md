@@ -38,8 +38,9 @@ working `auth.json` GitHub OAuth configuration. Set exact dedicated project root
 
 Start the dedicated unit after GitHub OAuth is configured, and map the Cloudflare
 Tunnel to `http://127.0.0.1:8766`, **not** the unrestricted local port `8765`.
-Use the public hostname in `auth.json.public_url` (and set its GitHub OAuth callback
-accordingly). Without OAuth or an explicit root allowlist, the remote service refuses
+Use the public hostname in `remote-auth.json.public_url` (and set its GitHub OAuth callback
+accordingly). The remote service uses `~/.config/local-mcp/remote-auth.json` and
+`~/.local/state/local-mcp/remote-oauth.json` independently of the local service. Without OAuth or an explicit root allowlist, the remote service refuses
 to start. The local service can remain on `8765` and retain its established clients.
 
 **Security limitation:** remote shell/Git execution uses Bubblewrap with only the

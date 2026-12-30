@@ -101,18 +101,19 @@ def _normalize_public_url(raw: Any) -> str:
     return url
 
 
-def load_auth_config() -> dict[str, Any] | None:
+def load_auth_config(config_path: Path | None = None) -> dict[str, Any] | None:
     """Return validated auth config, or None when GitHub OAuth is disabled."""
+    config_path = config_path or AUTH_CONFIG_PATH
     try:
-        raw = AUTH_CONFIG_PATH.read_text(encoding="utf-8")
+        raw = config_path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise OAuthConfigError(f"cannot read {AUTH_CONFIG_PATH}: {exc}") from exc
+        raise OAuthConfigError(f"cannot read {config_path}: {exc}") from exc
     try:
         data = json.loads(raw)
     except ValueError as exc:
-        raise OAuthConfigError(f"invalid JSON in {AUTH_CONFIG_PATH}: {exc}") from exc
+        raise OAuthConfigError(f"invalid JSON in {config_path}: {exc}") from exc
     if not isinstance(data, dict):
         raise OAuthConfigError("auth.json must contain a JSON object")
     if not data.get("enabled", False):
@@ -623,12 +624,12 @@ class GitHubOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Re
             self._save_locked()
 
 
-def load_github_oauth() -> tuple[AuthSettings, GitHubOAuthProvider] | None:
+def load_github_oauth(config_path: Path | None = None, state_path: Path | None = None) -> tuple[AuthSettings, GitHubOAuthProvider] | None:
     """Build AuthSettings + provider when GitHub OAuth is enabled in auth.json."""
-    cfg = load_auth_config()
+    cfg = load_auth_config(config_path)
     if cfg is None:
         return None
-    provider = GitHubOAuthProvider(cfg)
+    provider = GitHubOAuthProvider(cfg, state_path)
     settings = AuthSettings(
         issuer_url=cfg["public_url"],
         resource_server_url=f"{cfg['public_url']}/mcp",

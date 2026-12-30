@@ -16,9 +16,12 @@ from starlette.responses import JSONResponse
 VERSION = '1.4.0-dev'
 security.ensure_state_dirs()
 CFG = security.load_config()
-loaded = github_oauth.load_github_oauth()
+loaded = github_oauth.load_github_oauth(
+    security.CONFIG_PATH.parent / "remote-auth.json",
+    security.STATE / "remote-oauth.json",
+)
 if loaded is None:
-    raise SystemExit('Remote developer MCP requires configured GitHub OAuth (auth.json)')
+    raise SystemExit('Remote developer MCP requires configured GitHub OAuth (remote-auth.json)')
 settings, provider = loaded
 # Fail closed if the operator has not selected one or more explicit project roots.
 remote_dev.roots(CFG) or (_ for _ in ()).throw(SystemExit('Configure remote_dev_roots before starting remote MCP'))
