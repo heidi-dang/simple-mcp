@@ -17,3 +17,5 @@ audit.jsonl
 .DS_Store
 .idea/
 .vscode/
+
+data/bus_events.sqlite*
