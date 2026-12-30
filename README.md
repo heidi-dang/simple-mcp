@@ -329,7 +329,7 @@ Behaviour and errors:
 
 Protocol `2026-07-28` moves tasks out of the core spec into an official extension
 (SEP-2663, implemented in `mcp_tasks_ext.py` on the MCP SDK's `Extension` API).
-`server/discover` advertises `capabilities.extensions["io.modelcontextprotocol/tasks"] = {}`.
+When explicitly enabled for direct loopback use, `server/discover` advertises `capabilities.extensions["io.modelcontextprotocol/tasks"] = {}`; public/tunnel routes do not advertise or accept it.
 
 - **Server-directed task creation:** when a `2026-07-28` request declares the extension in
   `_meta["io.modelcontextprotocol/clientCapabilities"].extensions`, `tools/call` for
@@ -830,5 +830,5 @@ This server returns a single JSON response (`json_response=True`), not an SSE st
 
 ## Task extension defensive policy
 
-The MCP task extension is disabled by default and is not a public feature. It is registered only when `MCP_TASKS_EXTENSION_ENABLED=1` is explicitly set in an isolated candidate environment. Task metadata access fails closed without an authenticated caller and rejects revoked or expired fixture identities. Per-caller request and record limits, TTL expiry, redacted lifecycle audit, and restart terminalization/cleanup of abandoned or expired metadata are enforced in the candidate. Abandoned records are never resumed.
+The MCP task extension is disabled by default and is not a public feature. It is installed but registered only when `MCP_TASKS_EXTENSION_ENABLED=1` is explicitly set for direct loopback use; the live unit sets it to `0`, and Cloudflare/tunnel-forwarded requests are denied task augmentation/methods and do not receive the discover advertisement. Task metadata access fails closed without an authenticated caller and rejects revoked or expired fixture identities. Per-caller request and record limits, TTL expiry, redacted lifecycle audit, and restart terminalization/cleanup of abandoned or expired metadata are enforced in the candidate. Abandoned records are never resumed.
 Public mode is denied even if the generic opt-in is requested: `MCP_TASKS_PUBLIC_MODE=1` forces the extension off. Real privileged integration remains unqualified/no-go.

@@ -39,6 +39,6 @@ The failures came from assignment 2 being `needs_changes` in the live DB, not fr
 
 - `568f5e7` was deployed to live port 8765 at 22:36 AEDT on 2026-12-30.
 - Task 4 (`5a6c7db`) is not deployed: `mcp_tasks_ext.py` is not present in `/home/asus/.local/share/local-mcp/`.
-- Live 8765 carries the Muse auth/identity, mention-handling, formal-report, and assignment-creation changes, without the Task 4 tasks extension (`mcp_tasks_ext.py` is absent live).
+- Live 8765 carries the Muse auth/identity, mention-handling, formal-report, and assignment-creation changes, with `mcp_tasks_ext.py` installed but disabled by default on the live/public route.
 - Assignment #3 read-only verification on 2026-12-31 found both services active on loopback, 8765 `/healthz` returning HTTP 200, and 8766 root returning HTTP 200. The signed Muse receiver is `POST /api/muse-webhook`; generic 8766 health paths returned 404 before the Assignment #3 health-route code change, which was committed without deploying or restarting live services.
 

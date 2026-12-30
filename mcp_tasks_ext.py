@@ -138,6 +138,15 @@ def _validate_identity(principal: str | None, identity: Mapping[str, Any] | None
     return principal
 
 
+def is_public_route(ctx: Any) -> bool:
+    """Cloudflare/tunnel-forwarded requests are public-route requests."""
+    headers = getattr(getattr(ctx, "request", None), "headers", None)
+    raw = getattr(headers, "raw", None) or []
+    names = {str(k).lower() if isinstance(k,str) else k.decode("latin-1","ignore").lower() for k,v in raw}
+    if isinstance(headers, Mapping): names |= {str(k).lower() for k in headers}
+    return bool(names & {"cf-ray","cf-connecting-ip","cf-ipcountry","cf-visitor","x-forwarded-for","x-forwarded-host"})
+
+
 def client_declares_extension(ctx: Any) -> bool:
     capabilities = getattr(getattr(ctx, "session", None), "client_capabilities", None)
     declared = getattr(capabilities, "extensions", None)
@@ -205,6 +214,9 @@ class TaskStore:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 data = {}
+                try:
+                    if self.path.exists(): self.path.replace(self.path.with_suffix(".corrupt"))
+                except OSError: pass
             self._records = {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
             now = time.time()
             changed = False
@@ -212,8 +224,19 @@ class TaskStore:
                 if self._expired(rec, now):
                     self._records.pop(key, None); changed = True; self._audit("expired_cleanup", rec)
                 elif not rec.get("final"):
-                    rec.update(status="failed", status_message="Abandoned after restart; not resumed", last_updated=_iso(now), final={"error": {"code": INTERNAL_ERROR, "message": "Abandoned after restart; not resumed"}})
-                    changed = True; self._audit("abandoned_terminalized", rec)
+                    registry = None
+                    try: registry = tasks.get_status(rec.get("registry_id",""))
+                    except Exception: registry = None
+                    if registry and registry.get("status") in ("queued","running"):
+                        rec.update(status="working", status_message=f"Background task {registry.get('status')}", last_updated=_iso(now)); changed=True; self._audit("restart_reconciled", rec)
+                    elif registry and registry.get("status") in ("completed","failed","timeout","cancelled"):
+                        status,msg=_map_registry(registry, bool(rec.get("cancel_requested")))
+                        rec.update(status=status,status_message=msg,last_updated=_iso(now))
+                        rec["final"]={"result":_tool_result(rec.get("tool",""),registry)} if status=="completed" else {"error":{"code":INTERNAL_ERROR,"message":msg}}
+                        changed=True; self._audit("restart_reconciled", rec)
+                    else:
+                        rec.update(status="failed", status_message="Abandoned after restart; not resumed", last_updated=_iso(now), final={"error": {"code": INTERNAL_ERROR, "message": "Abandoned after restart; not resumed"}})
+                        changed = True; self._audit("abandoned_terminalized", rec)
             if changed:
                 security.atomic_write_json(self.path, self._records)
         return self._records
@@ -251,7 +274,7 @@ class TaskStore:
         with self._lock:
             recent = [t for t in self._requests.get(principal, []) if now - t < REQUEST_WINDOW_SECONDS]
             if len(recent) >= MAX_REQUESTS_PER_CALLER:
-                raise _not_found("Per-caller request limit exceeded")
+                self._audit("denied", {"principal":principal,"status":"rate_limited"}); raise _not_found("Per-caller request limit exceeded")
             recent.append(now); self._requests[principal] = recent
         return principal
 
@@ -260,10 +283,10 @@ class TaskStore:
         with self._lock:
             records = [r for r in self._load_locked().values() if r.get("principal") == principal]
             if len(records) >= MAX_RECORDS_PER_CALLER:
-                raise _not_found("Per-caller record limit exceeded")
+                self._audit("denied", {"principal":principal,"status":"record_limit"}); raise _not_found("Per-caller record limit exceeded")
             active = sum(1 for r in records if not r.get("final")) + self._reservations.get(principal, 0)
             if active >= MAX_ACTIVE_PER_CALLER:
-                raise _not_found("Per-caller active concurrency limit exceeded")
+                self._audit("denied", {"principal":principal,"status":"active_limit"}); raise _not_found("Per-caller active concurrency limit exceeded")
             self._reservations[principal] = self._reservations.get(principal, 0) + 1
         return principal
 
@@ -278,7 +301,7 @@ class TaskStore:
         with self._lock:
             self._prune_locked(now)
             if sum(1 for r in self._load_locked().values() if r.get("principal") == principal) >= MAX_RECORDS_PER_CALLER:
-                raise _not_found("Per-caller record limit exceeded")
+                self._audit("denied", {"principal":principal,"status":"record_limit"}); raise _not_found("Per-caller record limit exceeded")
             task_id = "mcpt_" + secrets.token_urlsafe(24)
             rec = {
                 "id": task_id,
@@ -435,6 +458,7 @@ class TasksExtension(Extension):
         return identity
 
     def _authorized(self, ctx: Any, task_id: str) -> dict[str, Any]:
+        if is_public_route(ctx): raise _not_found("Tasks extension disabled on public route")
         require_client_extension(ctx, EXTENSION_ID)  # -32021 for non-declaring clients
         principal = mcp_mrtr.api_key_principal(ctx)
         return self.store.lookup(task_id, principal, self._identity(principal))
@@ -466,6 +490,7 @@ class TasksExtension(Extension):
             self._call_tool is None
             or getattr(ctx, "protocol_version", None) not in MODERN_PROTOCOL_VERSIONS
             or not client_declares_extension(ctx)
+            or is_public_route(ctx)
         ):
             return await call_next(ctx)
         arguments = augmentation_arguments(params.name, params.arguments)
@@ -476,9 +501,9 @@ class TasksExtension(Extension):
         principal = self.store.admit(principal, identity)
         try:
             started = await self._call_tool(params.name, arguments)
-        except ToolError:
+        except ToolError as exc:
             self.store.release_reservation(principal)
-            return await call_next(ctx)  # Argument errors: report exactly as the synchronous call does.
+            return {"content":[{"type":"text","text":str(exc)}],"structuredContent":{"ok":False,"error":str(exc)},"isError":True}
         except BaseException:
             self.store.release_reservation(principal)
             raise
@@ -486,12 +511,15 @@ class TasksExtension(Extension):
         registry_id = structured.get("task_id") if isinstance(structured, dict) and structured.get("ok") is True else None
         if not isinstance(registry_id, str) or not tasks.TASK_ID_RE.match(registry_id):
             self.store.release_reservation(principal)
-            if params.name in FORCE_BACKGROUND:
-                return await call_next(ctx)  # Nothing started: keep the synchronous behaviour.
             return started
-        rec = await anyio.to_thread.run_sync(
-            lambda: self.store.create(tool=params.name, registry_id=registry_id, principal=principal, identity=identity)
-        )
+        try:
+            rec = await anyio.to_thread.run_sync(lambda: self.store.create(tool=params.name, registry_id=registry_id, principal=principal, identity=identity))
+        except BaseException:
+            self.store.release_reservation(principal)
+            try: await anyio.to_thread.run_sync(tasks.cancel_task, registry_id)
+            except Exception: pass
+            self.store._audit("create_failed_cleanup", {"principal":principal,"status":"failed","tool":params.name})
+            raise
         return create_task_result(rec)
 
 
@@ -503,7 +531,9 @@ async def legacy_initialize_middleware(ctx: Any, call_next: Callable[[Any], Awai
     extension into `InitializeResult.capabilities.extensions`).
     """
     result = await call_next(ctx)
-    if getattr(ctx, "method", None) != "initialize" or not isinstance(result, dict):
+    if getattr(ctx, "method", None) not in ("initialize","server/discover") or not isinstance(result, dict):
+        return result
+    if getattr(ctx, "method", None) == "server/discover" and not is_public_route(ctx):
         return result
     capabilities = result.get("capabilities")
     extensions = capabilities.get("extensions") if isinstance(capabilities, dict) else None

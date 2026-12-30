@@ -532,3 +532,29 @@ class FinalFixtureControlTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ext.MCPError):
                     store.lookup(expiring["id"], "api-key:a")
             self.assertIn('"event": "expired_cleanup"', store.audit_path.read_text(encoding="utf-8"))
+
+
+class PublicRouteAndFallbackTests(unittest.IsolatedAsyncioTestCase):
+    def ctx(self, public=False):
+        import types
+        raw=[(b"authorization",b"Bearer fixture-token")]
+        if public: raw.append((b"cf-ray",b"fixture"))
+        return types.SimpleNamespace(protocol_version="2026-07-28",session=types.SimpleNamespace(client_capabilities=types.SimpleNamespace(extensions={EXT:{}})),request=types.SimpleNamespace(headers=types.SimpleNamespace(raw=raw)))
+    async def test_public_route_synchronous_and_task_denied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store=ext.TaskStore(Path(tmp)/"ext_tasks.json"); extension=ext.TasksExtension(store)
+            calls=[]
+            async def mock_call(name,args): calls.append(name); return type("R",(),{"structured_content":{"ok":True,"task_id":"task_0123456789abcdef"}})()
+            extension.bind(mock_call)
+            async def call_next(ctx): return {"sync":True}
+            result=await extension.intercept_tool_call(ext.CallToolRequestParams(name="run_command",arguments={"command":"inert","timeout":60}),self.ctx(True),call_next)
+            self.assertEqual(result,{"sync":True}); self.assertEqual(calls,[])
+            with self.assertRaises(ext.MCPError): await extension._get(self.ctx(True),ext.TaskIdParams(task_id="x"))
+    async def test_tool_error_does_not_reexecute(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store=ext.TaskStore(Path(tmp)/"ext_tasks.json"); extension=ext.TasksExtension(store); calls=[]
+            async def mock_call(name,args): calls.append(name); raise ext.ToolError("bad args")
+            extension.bind(mock_call)
+            async def call_next(ctx): calls.append("next"); return {"sync":True}
+            result=await extension.intercept_tool_call(ext.CallToolRequestParams(name="run_command",arguments={"command":"inert","timeout":60}),self.ctx(),call_next)
+            self.assertTrue(result["isError"]); self.assertEqual(calls,["run_command"])

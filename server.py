@@ -65,7 +65,13 @@ except api_auth.ApiAuthConfigError as exc:
 _api_auth_enabled = _api_keys is not None
 
 # io.modelcontextprotocol/tasks (SEP-2663): task-augmented tools/call for 2026-07-28 clients.
-_tasks_extension = mcp_tasks_ext.TasksExtension() if mcp_tasks_ext.extension_enabled() else None
+def _task_identity(principal):
+    if not _api_auth_enabled or not principal or not principal.startswith("api-key:"):
+        return None
+    digest = principal.split(":",1)[1]
+    return {"principal": principal} if any(digest == configured for _, configured in (_api_keys or [])) else None
+
+_tasks_extension = mcp_tasks_ext.TasksExtension(identity_provider=_task_identity) if mcp_tasks_ext.extension_enabled() and _api_auth_enabled else None
 
 server = MCPServer(
     "local-dev-mcp",
