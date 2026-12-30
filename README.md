@@ -6,8 +6,9 @@
 **One-command local MCP server that gives your AI developer full control of your Linux computer — files, shell, root, package managers, Git, tests, and OpenCode delegation.**
 
 Simple MCP runs a single-user [Model Context Protocol](https://modelcontextprotocol.io/) server on
-`127.0.0.1:8765`. Connect Claude Code, OpenCode, Codex, or any MCP-capable HTTP client on the same
-machine — or expose it remotely through an OpenAI Secure MCP Tunnel.
+`127.0.0.1:8765`. Connect Claude Code, OpenCode, Codex, Grok, or any MCP-capable HTTP client on the
+same machine — or expose it remotely through a Cloudflare Tunnel protected by a static Bearer/API
+key (or an OpenAI Secure MCP Tunnel).
 
 > [!CAUTION]
 > **Simple MCP is intentionally unrestricted.** It provides full read/write/execute access as your
@@ -19,10 +20,11 @@ machine — or expose it remotely through an OpenAI Secure MCP Tunnel.
 
 ## Latest update
 
-- **Cloudflare public endpoint + GitHub OAuth**: optional `cloudflared` systemd unit (`--cloudflare`),
-  built-in MCP OAuth 2.1 authorization server delegating login to GitHub, Dynamic Client Registration,
-  PKCE, hashed access/refresh tokens with rotation and revocation, deny-by-default GitHub
-  user/org allowlists, `/healthz`, and `mcpctl configure-cloudflare` / `configure-github-oauth`.
+- **Cloudflare public endpoint + static Bearer/API key auth**: optional `cloudflared` systemd unit
+  (`--cloudflare`) and built-in `Authorization: Bearer <key>` (or `X-API-Key`) enforcement on every
+  `/mcp` request. Keys are stored as SHA-256 hashes in `auth.json`, `/healthz` stays public, and the
+  Cloudflare tunnel only starts after both an API key and Cloudflare credentials are configured
+  (`mcpctl configure-api-key`, `mcpctl configure-cloudflare`). No OAuth/login redirect is required.
 - **MCP protocol `2026-07-28` support** via `mcp==2.4.1`: `server/discover`, modern single-exchange
   requests, and legacy `initialize` clients; `initialize`/`server/discover` report app version `1.3.0`.
 - **Durable background tasks**: dedicated systemd user scopes survive service restarts, boot-ID/start-time
@@ -86,8 +88,7 @@ Environment overrides: `SIMPLE_MCP_INSTALL_DIR`, `SIMPLE_MCP_REPO_URL`,
 | Optional tunnel service | `~/.config/systemd/user/local-mcp-tunnel.service` |
 | Optional Cloudflare tunnel service | `~/.config/systemd/user/local-mcp-cloudflare.service` |
 | Cloudflare tunnel credentials (token or local config selection) | `~/.config/local-mcp/cloudflare.env` |
-| GitHub OAuth / allowlist configuration | `~/.config/local-mcp/auth.json` |
-| Hashed OAuth clients/codes/tokens | `~/.local/state/local-mcp/oauth.json` |
+| Static Bearer/API key auth configuration (SHA-256 hashes) | `~/.config/local-mcp/auth.json` |
 | Operator CLI | `~/.local/bin/mcpctl` → `~/.local/share/local-mcp/mcpctl` |
 | Install-location marker | `~/.local/state/local-mcp/install-dir` |
 
@@ -220,19 +221,37 @@ mcpctl status
 Tunnel credentials are stored locally at `~/.config/local-mcp/tunnel.env` (mode `600`) and never
 leave the machine except as required by `tunnel-client`.
 
-### Cloudflare Tunnel + GitHub OAuth (public endpoint, optional)
+### Cloudflare Tunnel + static Bearer/API key (public endpoint, optional)
 
-Simple MCP can expose its `/mcp` endpoint through a Cloudflare Tunnel and require GitHub OAuth for
-every remote MCP client. The MCP server stays bound to `127.0.0.1:8765`; `cloudflared` only makes
-outbound connections to Cloudflare. GitHub authorization is enforced by the MCP server itself, so a
-public hostname alone is not enough to reach any tool.
+Simple MCP can expose its `/mcp` endpoint through a Cloudflare Tunnel protected by a static
+Bearer/API key. The MCP server stays bound to `127.0.0.1:8765`; `cloudflared` only makes outbound
+connections to Cloudflare. Authentication is enforced by the MCP server itself, so the public hostname
+alone is not enough to reach any tool. Anyone who knows a configured key can call the tools.
+
+Grok connectors support **Static Bearer tokens & custom HTTP headers** directly (plus OAuth for
+servers that require it), so with this setup you configure `Authorization: Bearer <key>` (or
+`X-API-Key: <key>`) on the connector — **no sign-in page or redirect is needed**. An OAuth redirect
+would only be required if you wanted per-user login/OAuth; that flow has been removed.
 
 1. Install `cloudflared` at `~/.local/bin/cloudflared` (or anywhere in `PATH`).
 2. Install the optional tunnel unit:
    ```bash
    ./install.sh --cloudflare
    ```
-3. Create a Cloudflare tunnel. Either **locally managed** with a CLI login:
+3. Create and configure a static API key (generates a key and stores only its SHA-256 hash, mode
+   `600`):
+   ```bash
+   mcpctl configure-api-key
+   ```
+   The generated key is printed once. To use your own key (at least 20 non-whitespace characters),
+   pass it without putting it in shell history:
+   ```bash
+   read -rs MCP_API_KEY && export MCP_API_KEY && mcpctl configure-api-key
+   unset MCP_API_KEY
+   ```
+   Run it again with a different `MCP_API_KEY_NAME` to add another key, or the same name to replace
+   one.
+4. Create a Cloudflare tunnel. Either **locally managed** with a CLI login:
    ```bash
    cloudflared tunnel login
    cloudflared tunnel create simple-mcp
@@ -251,59 +270,51 @@ public hostname alone is not enough to reach any tool.
    run `mcpctl configure-cloudflare` and accept the local config option. Or use a **remotely managed**
    tunnel created in the Cloudflare Zero Trust dashboard with a public hostname pointing to
    `http://127.0.0.1:8765`; run `mcpctl configure-cloudflare` and paste its tunnel token (hidden input).
-4. Create a GitHub OAuth App at <https://github.com/settings/developers>:
-   - Homepage URL: `https://mcp.example.com`
-   - Authorization callback URL: `https://mcp.example.com/auth/github/callback`
-5. Configure the server (secrets are hidden; the file is written mode `600`):
-   ```bash
-   mcpctl configure-github-oauth
-   ```
-   Enter the public origin, OAuth App client ID/secret, and at least one allowed GitHub username,
-   numeric user ID, or organization. Access is deny-by-default; an empty allowlist cannot be saved.
-   If `allowed_orgs` is set, GitHub is queried with `read:org`; only users matching an allowed
-   username/user ID or belonging to an allowed organization are admitted.
-6. Verify the public endpoint:
+   `configure-cloudflare` refuses to run until an API key is configured.
+5. Verify the public endpoint:
    ```bash
    curl -fsS https://mcp.example.com/healthz
-   curl -fsS https://mcp.example.com/.well-known/oauth-protected-resource/mcp
-   # Unauthenticated MCP calls must return 401 with a WWW-Authenticate challenge:
+   # Unauthenticated MCP calls must return 401 with Authorization/API-key challenge:
    curl -i -X POST https://mcp.example.com/mcp -H 'Content-Type: application/json' \
      -H 'Accept: application/json, text/event-stream' -d '{}'
+   # Authenticated calls succeed with a configured key:
+   curl -i -X POST https://mcp.example.com/mcp \
+     -H 'Authorization: Bearer <your-api-key>' \
+     -H 'Content-Type: application/json' \
+     -H 'Accept: application/json, text/event-stream' -d '{}'
    ```
-   Add `https://mcp.example.com/mcp` as a remote MCP server in your client; it discovers
-   `/authorize`, `/register`, `/token`, `/revoke`, redirects you to GitHub, and returns a locally
-   issued Bearer token after login. Test the tunnel locally with:
+   Configure your MCP client with `https://mcp.example.com/mcp` and send the key in
+   `Authorization: Bearer <key>` (or `X-API-Key: <key>`). In Grok's connector settings choose the
+   custom header/static bearer field and paste the key there. There is no OAuth discovery endpoint
+   or login redirect. Test the tunnel locally with:
    ```bash
    systemctl --user status local-mcp-cloudflare.service
    journalctl --user -u local-mcp-cloudflare.service -f
    ```
 
-`~/.config/local-mcp/auth.json` (mode `600`) stores the GitHub OAuth App credentials and allowlists:
+`~/.config/local-mcp/auth.json` (mode `600`) stores only SHA-256 hashes of the API keys:
 
 ```json
 {
   "enabled": true,
-  "public_url": "https://mcp.example.com",
-  "github": {
-    "client_id": "<oauth-app-client-id>",
-    "client_secret": "<oauth-app-client-secret>",
-    "allowed_users": ["your-github-login"],
-    "allowed_orgs": [],
-    "allowed_user_ids": []
-  }
+  "keys": [
+    {"name": "grok", "sha256": "<64 lowercase hex SHA-256 of your key>"}
+  ]
 }
 ```
 
-Optional keys: `access_token_ttl` (default 3600s), `refresh_token_ttl` (default 30 days),
-`auth_code_ttl` (300s), `pending_ttl` (600s). The GitHub access token is used only to read the
-profile/orgs during login and is never stored. Locally issued access/refresh tokens are stored as
-SHA-256 hashes in `~/.local/state/local-mcp/oauth.json`; refresh token use rotates the token family
-and revokes the previous tokens. `mcpctl clear-github-oauth` removes the configuration, revokes
-stored tokens, and restarts the server.
+If `auth.json` is absent or `enabled` is false, authentication is disabled (localhost-only by
+convention). If it is present but invalid, the server refuses to start rather than silently falling
+back to open access. `/healthz` reports `"auth": "bearer"` or `"auth": "none"` and remains public;
+`/mcp` and all other routes require a valid key whenever auth is enabled.
+`mcpctl clear-api-keys` removes the configuration, stops the Cloudflare tunnel, and restarts the
+server with auth disabled. `mcpctl clear-cloudflare` removes Cloudflare credentials and stops the
+tunnel.
 
 Cloudflare credentials are stored in `~/.config/local-mcp/cloudflare.env` (mode `600`) when a tunnel
-token is used; `mcpctl clear-cloudflare` removes it and stops the tunnel. The service unit is gated
-on `~/.local/state/local-mcp/cloudflare-ready`, so it stays inactive until configured.
+token is used. The Cloudflare service unit is gated on `~/.local/state/local-mcp/cloudflare-ready`
+**and** `~/.local/state/local-mcp/api-key-ready`, so it stays inactive until both an API key and
+Cloudflare credentials are configured.
 
 ---
 
@@ -421,7 +432,7 @@ it as your user; the MCP server can then delegate coding tasks asynchronously an
 `mcpctl` is a local-only control utility (never exposed as an MCP tool):
 
 ```bash
-mcpctl status                  # services, tunnel/Cloudflare/GitHub auth status, default roots
+mcpctl status                  # services, tunnel/Cloudflare/API-key auth status, default roots
 mcpctl shutdown                # stop MCP services
 mcpctl resume                  # start MCP services
 mcpctl audit 20                # show last 20 audit entries
@@ -429,8 +440,8 @@ mcpctl configure-tunnel        # save OpenAI tunnel ID + restricted runtime key 
 mcpctl clear-tunnel            # remove stored OpenAI tunnel credentials
 mcpctl configure-cloudflare    # save Cloudflare tunnel token or select ~/.cloudflared/config.yml
 mcpctl clear-cloudflare        # remove Cloudflare credentials and stop the tunnel
-mcpctl configure-github-oauth  # configure GitHub OAuth App + allowed users/orgs (hidden secrets)
-mcpctl clear-github-oauth      # disable GitHub OAuth, remove issued tokens, restart server
+mcpctl configure-api-key       # add/replace a static Bearer API key (hash stored, key shown once)
+mcpctl clear-api-keys          # remove all API keys, stop Cloudflare tunnel, restart server
 ```
 
 Useful systemd commands:
@@ -479,8 +490,7 @@ Components:
   jobs (transient systemd scopes, reconciliation, heartbeat, rolling tail, idempotency).
 - `terminals.py` — interactive PTY session manager with cursor-based reads and bounded output buffers.
 - `projects.py` — project type/command detection and parsing of test runner output into `test_summary`.
-- `github_oauth.py` — MCP OAuth 2.1 authorization server backed by GitHub login (DCR, PKCE,
-  refresh rotation, revocation, allowlists, hashed token store).
+- `api_auth.py` — static Bearer/API-key loading, SHA-256 hashing, and ASGI auth middleware.
 - `cloudflared-run` — launches `cloudflared` from a tunnel token or `~/.cloudflared/config.yml`.
 - `mcpctl` — local operator CLI.
 - `check-tunnel-env` — validates tunnel credentials in `tunnel.env` before starting the tunnel service.
@@ -505,19 +515,19 @@ Simple MCP is designed for a **trusted single-user developer machine**. By desig
 - **Audit logging remains enabled.** Every tool call is appended to
   `~/.local/state/local-mcp/audit.jsonl` (mode `600`, rotated at 5 MB).
 - **Localhost-only by default.** Without `auth.json`, the MCP server has no authentication and binds
-  only to `127.0.0.1`; remote access requires an OpenAI tunnel or another authenticated front door.
-- **GitHub OAuth for the public endpoint.** With `mcpctl configure-github-oauth`, every `/mcp` request
-  requires a Bearer token issued by the built-in OAuth server after GitHub login. Clients are
-  deny-by-default against the configured GitHub users/orgs. Metadata and `/healthz` remain public;
-  tool calls do not. `/healthz` reports only service/version/auth mode.
-- **Credentials are local secrets.** `auth.json`, `cloudflare.env`, `tunnel.env`, and the OAuth token
-  store are written mode `600`; GitHub access tokens are never persisted, and local OAuth tokens are
-  stored hashed.
+  only to `127.0.0.1`; remote access requires an OpenAI tunnel or Cloudflare Tunnel with an API key.
+- **Static Bearer/API key for the public endpoint.** With `mcpctl configure-api-key`, every `/mcp`
+  request requires a configured key in `Authorization: Bearer <key>` or `X-API-Key: <key>`. There is
+  no OAuth flow, login page, or user allowlist: anyone with a key gets full access. `/healthz`
+  remains public and reports only service/version/auth mode. The Cloudflare tunnel unit stays
+  inactive unless both an API key and Cloudflare credentials are configured.
+- **Credentials are local secrets.** `auth.json`, `cloudflare.env`, and `tunnel.env` are written mode
+  `600`; API keys are stored only as SHA-256 hashes.
 
-If you expose this server through a tunnel, anyone who completes GitHub authorization can run commands
-as your user and escalate with passwordless sudo. Only allow GitHub accounts you fully trust, keep the
-allowlist minimal, and stop the services with `mcpctl shutdown` (or `mcpctl clear-github-oauth`) when
-not needed.
+If you expose this server through a tunnel, anyone who has a configured API key can run commands as
+your user and escalate with passwordless sudo. Treat the key like a root password, keep it out of
+shell history/logs, rotate it with `mcpctl configure-api-key`, and stop the services with
+`mcpctl shutdown` (or `mcpctl clear-api-keys`) when not needed.
 
 ---
 
@@ -529,7 +539,7 @@ not needed.
 - Optional: `~/.opencode/bin/opencode` for `opencode_task`
 - Optional: `ripgrep` (`rg`) for faster `search_files` (a Python scanner is used otherwise)
 - Optional: OpenAI `tunnel-client` at `~/.local/bin/tunnel-client` for ChatGPT/remote access
-- Optional: Cloudflare `cloudflared` at `~/.local/bin/cloudflared` (or in `PATH`) plus a GitHub OAuth App for the public endpoint
+- Optional: Cloudflare `cloudflared` at `~/.local/bin/cloudflared` (or in `PATH`) for the public endpoint
 - Optional: passwordless `sudo` for root-only paths, root helper daemon, and root-only terminals
 
 Manual start without systemd:
@@ -543,7 +553,7 @@ Manual start without systemd:
 ## Development & testing
 
 ```bash
-python3 -m py_compile server.py security.py github_oauth.py tasks.py rootfs.py terminals.py projects.py mcpctl test_tools.py check-tunnel-env tests/*.py
+python3 -m py_compile server.py security.py api_auth.py tasks.py rootfs.py terminals.py projects.py mcpctl test_tools.py check-tunnel-env tests/*.py
 bash -n install.sh uninstall.sh cloudflared-run
 ~/.local/share/local-mcp/venv/bin/python -m pip install --require-hashes -r requirements.txt
 ~/.local/share/local-mcp/venv/bin/python -m unittest discover -s tests -v
@@ -555,8 +565,9 @@ CI runs the same dependency installation, syntax checks, and test suite on Pytho
 
 The automated `tests/` suite covers `2026-07-28` discovery, modern and legacy MCP tool calls, all 28
 tools, task idempotency, rolling-tail output, restart adoption, whole-cgroup killing of escaped
-children, and the GitHub OAuth gateway (DCR, PKCE login flow, allow/deny decisions, refresh rotation,
-revocation, metadata/challenges, and the Cloudflare launcher). It uses isolated temporary `HOME` directories and does not touch your live config/state.
+children, static Bearer/API-key auth (401 challenges for missing/wrong keys, no OAuth metadata
+bypass, public host header, authenticated MCP session), and the Cloudflare launcher. It uses isolated
+temporary `HOME` directories and does not touch your live config/state.
 `test_tools.py` exercises all MCP tools against the running server and the demo project at
 `~/Workspace/demo-project` (override with `SIMPLE_MCP_TEST_PROJECT` / `SIMPLE_MCP_URL`).
 
@@ -593,7 +604,7 @@ Or from a checkout:
 
 ```bash
 ./uninstall.sh          # removes services, task scopes, CLI link, and install dir (including custom --install-dir)
-./uninstall.sh --purge  # also removes config, tunnel/Cloudflare/OAuth credentials, and state/audit logs
+./uninstall.sh --purge  # also removes config, tunnel/Cloudflare/API-key credentials, and state/audit logs
 ```
 
 ---
@@ -609,9 +620,10 @@ Or from a checkout:
 | `opencode_task` not found | Install OpenCode at `~/.opencode/bin/opencode` or adjust `OPENCODE_BIN` in `security.py` |
 | Tunnel not connecting | Check `~/.local/bin/tunnel-client`, run `mcpctl configure-tunnel`, then `systemctl --user restart local-mcp-tunnel.service` |
 | Tunnel warnings about `server/discover` HTTP 400 | Upgrade to this version (`mcp==2.4.1` supports protocol `2026-07-28`) and re-run the installer so the tunnel unit and `requirements.txt` are updated |
-| Cloudflare tunnel inactive | Check `mcpctl status`, run `mcpctl configure-cloudflare`, and `journalctl --user -u local-mcp-cloudflare.service -n 100` |
-| GitHub login fails or callback errors | Ensure the GitHub OAuth App callback is exactly `https://<public-host>/auth/github/callback`, the public origin matches `public_url` in `auth.json`, and the account is in `allowed_users`/`allowed_orgs`; see `mcpctl audit 20` |
-| MCP client gets 401 after OAuth | Check `~/.config/local-mcp/auth.json` is enabled and valid, restart `local-mcp.service`, and verify `/.well-known/oauth-protected-resource/mcp` is reachable at the public URL |
+| Cloudflare tunnel inactive | Check `mcpctl status`; run `mcpctl configure-api-key` first, then `mcpctl configure-cloudflare`; inspect `journalctl --user -u local-mcp-cloudflare.service -n 100` |
+| MCP client gets 401 | Ensure `~/.config/local-mcp/auth.json` is enabled with a valid hash (`mcpctl configure-api-key`), restart `local-mcp.service`, and send `Authorization: Bearer <key>` or `X-API-Key: <key>` on every request |
+| OAuth/login redirect expected by client | Not used with static keys; configure the key directly as a Bearer token/custom header in the client (Grok supports static Bearer tokens). A 401 has no login redirect or OAuth metadata by design |
+| Server exits with API key config error | `auth.json` is present but invalid or has no keys; fix it with `mcpctl configure-api-key` or remove it with `mcpctl clear-api-keys` |
 | Service stops in a headless/SSH session | Enable lingering: `loginctl enable-linger "$USER"` |
 
 ---

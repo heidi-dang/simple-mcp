@@ -31,17 +31,18 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import github_oauth
+import api_auth
 import projects
 import security
 import tasks
 import terminals
 from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 ROOTFS_VERSION = "2.0.0"
 ROOTFS_HELPER = Path(__file__).resolve().parent / "rootfs.py"
 ROOTFS_SOCKET = security.STATE / "rootfs.sock"
@@ -52,10 +53,10 @@ CFG = security.load_config()
 tasks.init_registry()
 
 try:
-    _github_oauth = github_oauth.load_github_oauth()
-except github_oauth.OAuthConfigError as exc:
-    raise SystemExit(f"GitHub OAuth configuration error ({github_oauth.AUTH_CONFIG_PATH}): {exc}") from exc
-_oauth_settings, _oauth_provider = _github_oauth if _github_oauth is not None else (None, None)
+    _api_keys = api_auth.load_api_keys()
+except api_auth.ApiAuthConfigError as exc:
+    raise SystemExit(f"API key auth configuration error ({api_auth.AUTH_CONFIG_PATH}): {exc}") from exc
+_api_auth_enabled = _api_keys is not None
 
 server = MCPServer(
     "local-dev-mcp",
@@ -70,11 +71,6 @@ server = MCPServer(
         "opencode_task can delegate development tasks asynchronously."
     ),
     version=VERSION,
-    **(
-        {"auth": _oauth_settings, "auth_server_provider": _oauth_provider}
-        if _oauth_provider is not None
-        else {}
-    ),
 )
 
 
@@ -85,16 +81,9 @@ async def healthz(request: Request) -> JSONResponse:
             "ok": True,
             "service": "local-dev-mcp",
             "version": VERSION,
-            "auth": "github_oauth" if _oauth_provider is not None else "none",
+            "auth": "bearer" if _api_auth_enabled else "none",
         }
     )
-
-
-if _oauth_provider is not None:
-
-    @server.custom_route("/auth/github/callback", methods=["GET"])
-    async def auth_github_callback(request: Request):
-        return await _oauth_provider.handle_callback(request)
 
 
 def _error(tool: str, args: dict[str, Any], message: str, decision: str = "denied", t0: float = 0.0) -> dict[str, Any]:
@@ -2016,20 +2005,34 @@ def terminal_list() -> dict[str, Any]:
 
 
 def main() -> None:
+    import uvicorn
+
     security.audit(
         "server",
         {},
         "startup",
         "ok",
-        f"version={VERSION} sdk=mcp2 host={CFG['host']} port={CFG['port']}",
+        f"version={VERSION} sdk=mcp2 host={CFG['host']} port={CFG['port']} "
+        f"auth={'bearer' if _api_auth_enabled else 'none'}",
     )
-    server.run(
-        transport="streamable-http",
+    # With static API keys we intentionally do not use MCP OAuth discovery: clients
+    # send the key directly. Cloudflare forwards the public Host header, so host
+    # validation is disabled when auth is enabled; the shared key remains mandatory.
+    transport_security = (
+        TransportSecuritySettings(enable_dns_rebinding_protection=False)
+        if _api_auth_enabled
+        else None
+    )
+    app = server.streamable_http_app(
+        streamable_http_path="/mcp",
         host=str(CFG["host"]),
-        port=int(CFG["port"]),
         json_response=True,
         stateless_http=True,
+        transport_security=transport_security,
     )
+    if _api_keys is not None:
+        app.add_middleware(api_auth.StaticBearerAuthMiddleware, keys=_api_keys)
+    uvicorn.run(app, host=str(CFG["host"]), port=int(CFG["port"]), log_level="info")
 
 
 if __name__ == "__main__":

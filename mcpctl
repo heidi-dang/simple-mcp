@@ -10,12 +10,13 @@ import getpass
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
-import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import api_auth
 import security
 
 SERVICES = ("local-mcp-cloudflare.service", "local-mcp-tunnel.service", "local-mcp.service")
@@ -23,8 +24,9 @@ TUNNEL_ENV = security.HOME / ".config" / "local-mcp" / "tunnel.env"
 TUNNEL_READY = security.STATE / "tunnel-ready"
 CLOUDFLARE_ENV = security.HOME / ".config" / "local-mcp" / "cloudflare.env"
 CLOUDFLARE_READY = security.STATE / "cloudflare-ready"
-AUTH_CONFIG = security.CONFIG_PATH.parent / "auth.json"
-OAUTH_STATE = security.STATE / "oauth.json"
+AUTH_CONFIG = api_auth.AUTH_CONFIG_PATH
+API_KEY_READY = security.STATE / "api-key-ready"
+LEGACY_OAUTH_STATE = security.STATE / "oauth.json"
 
 
 def systemctl(*args: str) -> str:
@@ -53,30 +55,18 @@ def _atomic_private_write(path: Path, text: str) -> None:
     os.chmod(path, 0o600)
 
 
-def _split_list(raw: str) -> list[str]:
-    result: list[str] = []
-    for item in raw.split(","):
-        text = item.strip()
-        if text and text not in result:
-            result.append(text)
-    return result
-
-
-def _github_oauth_summary() -> str:
+def _api_key_summary() -> str:
     if not AUTH_CONFIG.exists():
-        return "NOT CONFIGURED (run mcpctl configure-github-oauth)"
+        return "NOT CONFIGURED (run mcpctl configure-api-key)"
     try:
         data = json.loads(AUTH_CONFIG.read_text(encoding="utf-8"))
         if not data.get("enabled"):
             return "disabled (enabled=false)"
-        github = data.get("github") or {}
-        users = ", ".join(github.get("allowed_users") or []) or "-"
-        orgs = ", ".join(github.get("allowed_orgs") or []) or "-"
-        ids = ", ".join(str(x) for x in (github.get("allowed_user_ids") or [])) or "-"
-        return (
-            f"enabled public_url={data.get('public_url')} allowed_users=[{users}] "
-            f"allowed_orgs=[{orgs}] allowed_user_ids=[{ids}]"
-        )
+        keys = data.get("keys") or []
+        names = ", ".join(
+            str(item.get("name") or "?") for item in keys if isinstance(item, dict)
+        ) or "-"
+        return f"enabled ({len(keys)} key(s): {names})"
     except Exception as exc:
         return f"invalid auth.json: {exc}"
 
@@ -93,7 +83,7 @@ def cmd_status() -> int:
         print(f"Cloudflare tunnel: configured ({mode})")
     else:
         print("Cloudflare tunnel: NOT CONFIGURED (run mcpctl configure-cloudflare)")
-    print(f"GitHub OAuth: {_github_oauth_summary()}")
+    print(f"Bearer API key auth: {_api_key_summary()}")
     print("Default roots:")
     try:
         cfg = security.load_config()
@@ -172,6 +162,13 @@ def cmd_clear_tunnel() -> int:
 
 def cmd_configure_cloudflare() -> int:
     """Save a Cloudflare tunnel token or select the local ~/.cloudflared/config.yml tunnel."""
+    if not API_KEY_READY.exists():
+        print(
+            "Static Bearer API key auth is not configured yet. Run "
+            "'mcpctl configure-api-key' before exposing this server through Cloudflare.",
+            file=sys.stderr,
+        )
+        return 1
     token = os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "").strip()
     config_path = os.environ.get("CLOUDFLARE_TUNNEL_CONFIG", "").strip()
     use_local = bool(config_path)
@@ -218,96 +215,77 @@ def cmd_clear_cloudflare() -> int:
     return cmd_status()
 
 
-def _validate_public_url(raw: str) -> str:
-    url = raw.strip().rstrip("/")
-    parsed = urllib.parse.urlsplit(url)
-    if parsed.scheme not in ("https", "http") or not parsed.hostname or parsed.query or parsed.fragment:
-        raise ValueError("public URL must be an origin such as https://mcp.example.com")
-    if parsed.path not in ("", "/"):
-        raise ValueError("public URL must not include a path")
-    if parsed.scheme == "http" and parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
-        raise ValueError("public URL must use https for non-loopback hosts")
-    return url
-
-
-def cmd_configure_github_oauth() -> int:
-    """Configure the GitHub OAuth App used by the MCP authorization server."""
-    public_url = os.environ.get("MCP_PUBLIC_URL", "").strip()
-    if not public_url:
-        public_url = input("Public MCP origin (e.g. https://mcp.example.com): ").strip()
+def _existing_api_keys() -> list[dict[str, str]]:
+    if not AUTH_CONFIG.exists():
+        return []
     try:
-        public_url = _validate_public_url(public_url)
+        data = json.loads(AUTH_CONFIG.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"invalid auth.json: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("auth.json must contain a JSON object")
+    if not data.get("enabled", False):
+        return []
+    keys = data.get("keys") or []
+    if not isinstance(keys, list):
+        raise ValueError("auth.json keys must be an array")
+    return [item for item in keys if isinstance(item, dict)]
+
+
+def cmd_configure_api_key() -> int:
+    """Add or replace a named static Bearer/API key; store only its SHA-256 hash."""
+    name = os.environ.get("MCP_API_KEY_NAME", "").strip()
+    if not name:
+        name = input("API key name [grok]: ").strip() or "grok"
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name):
+        print("Key name must contain 1-64 letters, digits, dots, underscores, or hyphens.", file=sys.stderr)
+        return 1
+
+    token = os.environ.get("MCP_API_KEY", "").strip()
+    generated = False
+    if not token:
+        token = secrets.token_urlsafe(32)
+        generated = True
+    if not api_auth.valid_api_key_shape(token):
+        print(
+            f"Invalid API key: use at least {api_auth.MIN_KEY_LENGTH} printable non-whitespace characters.",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        existing = [item for item in _existing_api_keys() if item.get("name") != name]
     except ValueError as exc:
-        print(f"Invalid public URL: {exc}", file=sys.stderr)
+        print(f"Cannot update API keys: {exc}. Run 'mcpctl clear-api-keys' first.", file=sys.stderr)
         return 1
-
-    client_id = os.environ.get("GITHUB_OAUTH_CLIENT_ID", "").strip()
-    if not client_id:
-        client_id = input("GitHub OAuth App client ID: ").strip()
-    client_secret = os.environ.get("GITHUB_OAUTH_CLIENT_SECRET", "").strip()
-    if not client_secret:
-        client_secret = getpass.getpass("GitHub OAuth App client secret (input hidden): ").strip()
-    if not client_id or not client_secret:
-        print("GitHub OAuth client ID and secret are required.", file=sys.stderr)
-        return 1
-
-    allowed_users_raw = os.environ.get("GITHUB_ALLOWED_USERS")
-    if allowed_users_raw is None:
-        allowed_users_raw = input("Allowed GitHub usernames (comma-separated, recommended): ").strip()
-    allowed_orgs_raw = os.environ.get("GITHUB_ALLOWED_ORGS")
-    if allowed_orgs_raw is None:
-        allowed_orgs_raw = input("Allowed GitHub organizations (comma-separated, optional): ").strip()
-    allowed_ids = _split_list(os.environ.get("GITHUB_ALLOWED_USER_IDS", ""))
-    users = _split_list(allowed_users_raw)
-    orgs = _split_list(allowed_orgs_raw)
-    if not (users or orgs or allowed_ids):
-        print("At least one allowed user, user ID, or organization is required (deny-by-default).", file=sys.stderr)
-        return 1
-    for item in allowed_ids:
-        if not item.isdigit():
-            print(f"Invalid GitHub user id: {item}", file=sys.stderr)
-            return 1
-
-    auth = {
-        "enabled": True,
-        "public_url": public_url,
-        "github": {
-            "client_id": client_id,
-            "client_secret": client_secret,
-            "allowed_users": users,
-            "allowed_orgs": orgs,
-            "allowed_user_ids": [int(x) for x in allowed_ids],
-        },
-    }
+    existing.append({"name": name, "sha256": api_auth.hash_api_key(token)})
+    auth = {"enabled": True, "keys": existing}
     security.ensure_state_dirs()
     _atomic_private_write(AUTH_CONFIG, json.dumps(auth, indent=2, sort_keys=True) + "\n")
-    security.audit(
-        "mcpctl",
-        {
-            "action": "configure-github-oauth",
-            "public_url": public_url,
-            "allowed_users": users,
-            "allowed_orgs": orgs,
-            "allowed_user_ids": allowed_ids,
-        },
-        "operator",
-        "ok",
-    )
-    print("GitHub OAuth configuration saved (mode 600). Restarting MCP server...")
+    _atomic_private_write(API_KEY_READY, "configured\n")
+    security.audit("mcpctl", {"action": "configure-api-key", "name": name}, "operator", "ok")
+    print("API key configuration saved (SHA-256 hash only, mode 600). Restarting MCP server...")
     print(systemctl("restart", "local-mcp.service"))
     print()
-    print("Create/update your GitHub OAuth App with this callback URL:")
-    print(f"  {public_url}/auth/github/callback")
-    print("GitHub OAuth apps: https://github.com/settings/developers")
-    print(f"MCP endpoint after tunnel is up: {public_url}/mcp")
+    if generated:
+        print("Generated API key (shown once; store it now):")
+        print(f"  {token}")
+    else:
+        print("Stored the API key from MCP_API_KEY (plaintext was not written to disk).")
+    print("MCP clients must send: Authorization: Bearer <key>  (or X-API-Key: <key>)")
     return cmd_status()
 
 
-def cmd_clear_github_oauth() -> int:
+def cmd_clear_api_keys() -> int:
     AUTH_CONFIG.unlink(missing_ok=True)
-    OAUTH_STATE.unlink(missing_ok=True)
-    security.audit("mcpctl", {"action": "clear-github-oauth"}, "operator", "ok")
-    print("GitHub OAuth configuration and issued tokens removed. Restarting MCP server...")
+    API_KEY_READY.unlink(missing_ok=True)
+    LEGACY_OAUTH_STATE.unlink(missing_ok=True)
+    systemctl("stop", "local-mcp-cloudflare.service")
+    security.audit("mcpctl", {"action": "clear-api-keys"}, "operator", "ok")
+    print(
+        "API key auth configuration removed; Cloudflare tunnel stopped. "
+        "Restarting MCP server (auth disabled, localhost-only)..."
+    )
     print(systemctl("restart", "local-mcp.service"))
     return cmd_status()
 
@@ -322,10 +300,10 @@ Usage:
   mcpctl audit [N]              Show last N audit log entries
   mcpctl configure-tunnel       Enter OpenAI tunnel_id + restricted runtime key locally (hidden input)
   mcpctl clear-tunnel           Remove stored OpenAI tunnel credentials
+  mcpctl configure-api-key      Add/replace a static Bearer API key (generates one or uses MCP_API_KEY)
+  mcpctl clear-api-keys         Remove all API keys, stop Cloudflare tunnel, restart server
   mcpctl configure-cloudflare   Save Cloudflare tunnel token or select ~/.cloudflared/config.yml
   mcpctl clear-cloudflare       Remove Cloudflare tunnel credentials and stop the tunnel
-  mcpctl configure-github-oauth Configure GitHub OAuth App + allowed users/orgs (secrets hidden)
-  mcpctl clear-github-oauth     Disable GitHub OAuth and revoke issued tokens
 """
 
 
@@ -351,10 +329,10 @@ def main() -> int:
         return cmd_configure_cloudflare()
     if cmd == "clear-cloudflare":
         return cmd_clear_cloudflare()
-    if cmd == "configure-github-oauth":
-        return cmd_configure_github_oauth()
-    if cmd == "clear-github-oauth":
-        return cmd_clear_github_oauth()
+    if cmd == "configure-api-key":
+        return cmd_configure_api_key()
+    if cmd == "clear-api-keys":
+        return cmd_clear_api_keys()
     print(help_text(), file=sys.stderr)
     return 2
 

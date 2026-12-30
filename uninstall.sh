@@ -15,7 +15,7 @@ while [ $# -gt 0 ]; do
     --purge) PURGE=1 ;;
     -h|--help)
       echo "Usage: ./uninstall.sh [--purge]"
-      echo "  --purge  Also remove config, tunnel/OAuth credentials, and audit/task state"
+      echo "  --purge  Also remove config, tunnel/API-key credentials, and audit/task state"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;

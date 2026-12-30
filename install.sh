@@ -309,7 +309,7 @@ for spec in \
   "terminals.py:0644" \
   "projects.py:0644" \
   "rootfs.py:0755" \
-  "github_oauth.py:0644" \
+  "api_auth.py:0644" \
   "mcpctl:0755" \
   "check-tunnel-env:0755" \
   "cloudflared-run:0755" \
@@ -325,10 +325,11 @@ for optional in README.md LICENSE config.example.json; do
     install_file "$SRC_DIR/$optional" "$INSTALL_DIR/$optional" 0644 || die "failed to install $optional"
   fi
 done
+rm -f "$INSTALL_DIR/github_oauth.py"
 ln -sf "$INSTALL_DIR/mcpctl" "$BIN_DIR/mcpctl" || die "failed to link mcpctl"
 
 "$VENV_DIR/bin/python" -m py_compile \
-  "$INSTALL_DIR/server.py" "$INSTALL_DIR/security.py" "$INSTALL_DIR/github_oauth.py" \
+  "$INSTALL_DIR/server.py" "$INSTALL_DIR/security.py" "$INSTALL_DIR/api_auth.py" \
   "$INSTALL_DIR/tasks.py" "$INSTALL_DIR/terminals.py" "$INSTALL_DIR/projects.py" \
   "$INSTALL_DIR/rootfs.py" "$INSTALL_DIR/mcpctl" "$INSTALL_DIR/check-tunnel-env" \
   "$INSTALL_DIR/test_tools.py" \
@@ -469,7 +470,7 @@ echo "Optional ChatGPT/OpenAI tunnel:"
 echo "  1. Install tunnel-client at ~/.local/bin/tunnel-client"
 echo "  2. Run: $INSTALL_DIR/mcpctl configure-tunnel"
 echo
-echo "Optional Cloudflare public endpoint + GitHub OAuth:"
-echo "  1. Install cloudflared and re-run with --cloudflare, then: $INSTALL_DIR/mcpctl configure-cloudflare"
-echo "  2. Create a GitHub OAuth App and run: $INSTALL_DIR/mcpctl configure-github-oauth"
+echo "Optional Cloudflare public endpoint + static Bearer API key:"
+echo "  1. Run: $INSTALL_DIR/mcpctl configure-api-key"
+echo "  2. Install cloudflared, re-run with --cloudflare, then: $INSTALL_DIR/mcpctl configure-cloudflare"
 echo "See the README for details: https://github.com/heidi-dang/simple-mcp"

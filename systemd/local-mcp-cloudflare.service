@@ -4,6 +4,7 @@ After=local-mcp.service network-online.target
 Wants=network-online.target
 Requires=local-mcp.service
 ConditionPathExists=%h/.local/state/local-mcp/cloudflare-ready
+ConditionPathExists=%h/.local/state/local-mcp/api-key-ready
 
 [Service]
 Type=simple
