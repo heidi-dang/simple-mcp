@@ -201,6 +201,34 @@ curl -fsS -X POST http://127.0.0.1:8765/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"curl","version":"1"},"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}'
 ```
 
+### Protocol versions, discovery, and validation
+
+The same `/mcp` endpoint uses MCP SDK 2.4.1 to serve both protocol eras in stateless mode.
+Neither era requires or returns `Mcp-Session-Id`.
+
+- **2026-07-28:** clients can send `server/discover` or call tools directly, without
+  `initialize`. Discovery returns the SDK's `DiscoverResult`: `supportedVersions`,
+  `capabilities`, server identity in `_meta["io.modelcontextprotocol/serverInfo"]`,
+  instructions, `resultType`, and private cache metadata. Following the SDK, discovery
+  lists the versions available for per-request negotiation (currently `2026-07-28`).
+- **Legacy clients:** `initialize` negotiates 2024-11-05, 2025-03-26, 2025-06-18, or
+  2025-11-25. If a client offers another version through `initialize`, the server offers
+  2025-11-25. Legacy requests do not need the modern metadata.
+- **Metadata validation:** modern requests must carry matching `MCP-Protocol-Version`
+  and `params._meta["io.modelcontextprotocol/protocolVersion"]` values, client
+  capabilities in `_meta`, and matching `Mcp-Method` (and `Mcp-Name` where applicable).
+  Client info is optional. Invalid metadata returns HTTP 400 with JSON-RPC errors:
+  `-32602` for missing or malformed metadata, `-32020` for missing, duplicate, or
+  mismatched headers, and `-32022` for unsupported versions. The server also rejects
+  modern metadata when the request omits the version header or sends a legacy one,
+  before any tool executes.
+- **Authentication:** when API-key authentication is enabled, it runs before protocol
+  validation and applies to every MCP request, including `server/discover`. Discovery
+  exposes the server's capabilities and instructions, so it is not public. Clients use
+  `Authorization: Bearer <key>` or `X-API-Key: <key>`; only `GET`/`HEAD /healthz`
+  remains public. Without API-key authentication, the existing localhost transport
+  protections remain in place.
+
 ### ChatGPT / OpenAI Secure MCP Tunnel (optional)
 
 1. Install the official OpenAI `tunnel-client` binary at `~/.local/bin/tunnel-client`.
@@ -498,6 +526,7 @@ Components:
 - `terminals.py` — interactive PTY session manager with cursor-based reads and bounded output buffers.
 - `projects.py` — project type/command detection and parsing of test runner output into `test_summary`.
 - `api_auth.py` — static Bearer/API-key loading, SHA-256 hashing, and ASGI auth middleware.
+- `mcp_protocol.py` — cross-era validation of MCP protocol version headers and request metadata.
 - `cloudflared-run` — launches `cloudflared` from a tunnel token or `~/.cloudflared/config.yml`.
 - `mcpctl` — local operator CLI.
 - `check-tunnel-env` — validates tunnel credentials in `tunnel.env` before starting the tunnel service.
@@ -561,7 +590,7 @@ Manual start without systemd:
 ## Development & testing
 
 ```bash
-python3 -m py_compile server.py security.py api_auth.py tasks.py rootfs.py terminals.py projects.py mcpctl test_tools.py check-tunnel-env tests/*.py
+python3 -m py_compile server.py security.py api_auth.py mcp_protocol.py tasks.py rootfs.py terminals.py projects.py mcpctl test_tools.py check-tunnel-env tests/*.py
 bash -n install.sh uninstall.sh cloudflared-run
 ~/.local/share/local-mcp/venv/bin/python -m pip install --require-hashes -r requirements.txt
 ~/.local/share/local-mcp/venv/bin/python -m unittest discover -s tests -v

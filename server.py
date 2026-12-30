@@ -32,6 +32,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import api_auth
+import mcp_protocol
 import projects
 import security
 import tasks
@@ -2406,6 +2407,11 @@ def main() -> None:
         f"version={VERSION} sdk=mcp2 host={CFG['host']} port={CFG['port']} "
         f"auth={'bearer' if _api_auth_enabled else 'none'}",
     )
+    uvicorn.run(build_app(), host=str(CFG["host"]), port=int(CFG["port"]), log_level="info")
+
+
+def build_app() -> Any:
+    """Build the authenticated, stateless, dual-era MCP HTTP application."""
     # With static API keys we intentionally do not use MCP OAuth discovery: clients
     # send the key directly. Cloudflare forwards the public Host header, so host
     # validation is disabled when auth is enabled; the shared key remains mandatory.
@@ -2414,6 +2420,8 @@ def main() -> None:
         if _api_auth_enabled
         else None
     )
+    # MCP SDK 2.4.1 serves both 2026-07-28 per-request envelopes (including
+    # server/discover) and legacy initialize-based clients without sessions.
     app = server.streamable_http_app(
         streamable_http_path="/mcp",
         host=str(CFG["host"]),
@@ -2421,9 +2429,12 @@ def main() -> None:
         stateless_http=True,
         transport_security=transport_security,
     )
+    app.add_middleware(mcp_protocol.ProtocolMetadataMiddleware, mcp_server=server)
+    # Starlette makes the most recently added middleware outermost. Authentication
+    # must run first, including for server/discover and invalid protocol requests.
     if _api_keys is not None:
         app.add_middleware(api_auth.StaticBearerAuthMiddleware, keys=_api_keys)
-    uvicorn.run(app, host=str(CFG["host"]), port=int(CFG["port"]), log_level="info")
+    return app
 
 
 if __name__ == "__main__":
