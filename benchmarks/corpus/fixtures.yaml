@@ -1,0 +1,236 @@
+# simple-mcp benchmark corpus manifest, spec v1.
+# Mirror of the registry in generators.py; test_corpus.py keeps them in sync.
+corpus_version: 1
+seed: 20261231
+fixtures:
+  - id: tools-list.full
+    category: tools-list
+    size_band: large
+    lossiness: must-not-truncate
+    gate: true
+    required_fields: [result.tools]
+  - id: tools-list.per-tool
+    category: tools-list
+    size_band: large
+    lossiness: must-not-truncate
+    gate: false
+    derived: true
+    required_fields: [result.tools]
+  - id: init.handshake
+    category: handshake
+    size_band: small
+    lossiness: must-not-truncate
+    gate: true
+    required_fields: [result.protocolVersion, result.serverInfo]
+  - id: sys.info
+    category: system
+    size_band: tiny
+    lossiness: lossless
+    gate: true
+    required_fields: [result.structuredContent.ok]
+  - id: read.small
+    category: read
+    size_band: small
+    lossiness: lossless
+    gate: true
+    required_fields: [result.content]
+  - id: read.large-code
+    category: read
+    size_band: large
+    lossiness: previewable
+    gate: true
+    required_fields: [result.content]
+  - id: read.unicode
+    category: read
+    size_band: medium
+    lossiness: previewable
+    gate: true
+    required_fields: [result.content]
+  - id: dir.small
+    category: directory
+    size_band: tiny
+    lossiness: lossless
+    gate: true
+    required_fields: [result.content]
+  - id: dir.large
+    category: directory
+    size_band: medium
+    lossiness: previewable
+    gate: true
+    required_fields: [result.content]
+  - id: search.few
+    category: search
+    size_band: small
+    lossiness: lossless
+    gate: true
+    required_fields: [result.content]
+  - id: search.many
+    category: search
+    size_band: large
+    lossiness: previewable
+    gate: true
+    required_fields: [result.content]
+  - id: search.no-matches
+    category: search
+    size_band: tiny
+    lossiness: lossless
+    gate: true
+    required_fields: [result.content]
+  - id: exec.success-small
+    category: exec
+    size_band: tiny
+    lossiness: lossless
+    gate: true
+    required_fields: [result.structuredContent.exit_code]
+  - id: exec.failure
+    category: exec
+    size_band: small
+    lossiness: must-not-truncate
+    gate: true
+    required_fields: [result.structuredContent.exit_code, result.isError]
+  - id: exec.stdout-stderr
+    category: exec
+    size_band: medium
+    lossiness: previewable
+    gate: true
+    required_fields: [result.structuredContent.exit_code]
+  - id: exec.long-lines
+    category: exec
+    size_band: medium
+    lossiness: previewable
+    gate: true
+    required_fields: [result.content]
+  - id: exec.no-trailing-newline
+    category: exec
+    size_band: small
+    lossiness: lossless
+    gate: true
+    required_fields: [result.content]
+  - id: exec.binary-ish
+    category: exec
+    size_band: medium
+    lossiness: must-not-truncate
+    gate: true
+    required_fields: [result.content]
+  - id: exec.ansi-control
+    category: exec
+    size_band: medium
+    lossiness: previewable
+    gate: true
+    required_fields: [result.content]
+  - id: exec.large-log
+    category: exec
+    size_band: large
+    lossiness: previewable
+    gate: true
+    required_fields: [result.content]
+  - id: git.status-clean
+    category: git
+    size_band: tiny
+    lossiness: lossless
+    gate: true
+    required_fields: [result.content]
+  - id: git.status-dirty
+    category: git
+    size_band: medium
+    lossiness: previewable
+    gate: true
+    required_fields: [result.content]
+  - id: git.diff-small
+    category: git
+    size_band: small
+    lossiness: lossless
+    gate: true
+    required_fields: [result.content]
+  - id: git.diff-large
+    category: git
+    size_band: large
+    lossiness: previewable
+    gate: true
+    required_fields: [result.content]
+  - id: git.log
+    category: git
+    size_band: medium
+    lossiness: previewable
+    gate: true
+    required_fields: [result.content]
+  - id: test.pass
+    category: test
+    size_band: small
+    lossiness: lossless
+    gate: true
+    required_fields: [result.structuredContent.passed]
+  - id: test.fail
+    category: test
+    size_band: medium
+    lossiness: must-not-truncate
+    gate: true
+    required_fields: [result.structuredContent.failed, result.isError]
+  - id: json.structured-duplicated
+    category: json
+    size_band: medium
+    lossiness: lossless
+    gate: true
+    required_fields: [result.content, result.structuredContent]
+  - id: json.nested-large
+    category: json
+    size_band: large
+    lossiness: previewable
+    gate: true
+    required_fields: [result.structuredContent]
+  - id: error.validation
+    category: error
+    size_band: tiny
+    lossiness: must-not-truncate
+    gate: true
+    required_fields: [result.isError]
+  - id: error.not-found
+    category: error
+    size_band: tiny
+    lossiness: must-not-truncate
+    gate: true
+    required_fields: [result.isError]
+  - id: error.auth
+    category: error
+    size_band: tiny
+    lossiness: must-not-truncate
+    gate: true
+    required_fields: [error.code]
+  - id: error.timeout
+    category: error
+    size_band: tiny
+    lossiness: must-not-truncate
+    gate: true
+    required_fields: [result.isError]
+  - id: error.malformed
+    category: error
+    size_band: tiny
+    lossiness: must-not-truncate
+    gate: true
+    required_fields: [error.code]
+  - id: result.empty
+    category: result
+    size_band: tiny
+    lossiness: lossless
+    gate: true
+    required_fields: [result.content]
+  - id: result.unicode-escapes
+    category: result
+    size_band: small
+    lossiness: lossless
+    gate: true
+    required_fields: [result.content]
+  - id: volatile.fields
+    category: acceptance
+    size_band: small
+    lossiness: lossless
+    gate: false
+    acceptance_only: true
+    required_fields: [result.content]
+  - id: bloated.regression
+    category: acceptance
+    size_band: medium
+    lossiness: lossless
+    gate: false
+    acceptance_only: true
+    required_fields: [result.content]
