@@ -60,7 +60,8 @@ class HarnessAcceptanceTests(unittest.TestCase):
     def test_volatile_fields_normalise(self):
         a = fixture()
         b = fixture()
-        b["request"] = {"id": 999, "method": "tools/call", "timestamp": "2030-01-01"}
+        a["request"] = {"id": 1, "method": "tools/call", "timestamp": "2026-01-01"}
+        b["request"] = {"id": 1, "method": "tools/call", "timestamp": "2030-01-01"}
         b["result"]["session_id"] = "xyz"
         a["result"]["session_id"] = "abc"
         run_a = run_corpus([a], self.tok)
