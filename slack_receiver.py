@@ -3,7 +3,7 @@
 
 Loopback only. Stdlib only. Fails closed without SLACK_SIGNING_SECRET.
 """
-import hashlib, hmac, json, os, sqlite3, time
+import hashlib, hmac, json, os, sqlite3, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -79,6 +79,9 @@ def handle(payload, queue, bot_user_id=""):
 
 QUEUE = None
 
+def log_status(method, path, status, payload_type="", sig_present=False):
+    print(f"slack_receiver {method} {path} status={status} type={payload_type or '-'} sig={'present' if sig_present else 'absent'}", file=sys.stderr, flush=True)
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -110,20 +113,29 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/webhooks/slack":
             self._send(404, {"ok": False})
             return
+        sig_present = bool(self.headers.get("X-Slack-Signature"))
+        try:
+            payload_type = json.loads(body).get("type", "") if body else ""
+        except Exception:
+            payload_type = ""
         secret = os.environ.get("SLACK_SIGNING_SECRET", "")
         if not secret:
+            log_status("POST", self.path, 503, payload_type, sig_present)
             self._send(503, {"ok": False, "error": "not configured"})
             return
         if not verify(secret, self.headers.get("X-Slack-Request-Timestamp", ""),
                       body, self.headers.get("X-Slack-Signature", "")):
+            log_status("POST", self.path, 401, payload_type, sig_present)
             self._send(401, {"ok": False, "error": "bad signature"})
             return
         try:
             payload = json.loads(body)
         except ValueError:
+            log_status("POST", self.path, 400, payload_type, sig_present)
             self._send(400, {"ok": False, "error": "bad json"})
             return
         status, result = handle(payload, QUEUE, os.environ.get("SLACK_BOT_USER_ID", ""))
+        log_status("POST", self.path, status, payload_type, sig_present)
         self._send(status, result)
 
 def main():

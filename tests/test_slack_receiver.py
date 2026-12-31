@@ -1,6 +1,7 @@
-import hashlib, hmac, os, sys, tempfile, time, unittest
+import hashlib, hmac, io, os, sys, tempfile, time, unittest
+from contextlib import redirect_stderr
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from slack_receiver import Queue, handle, verify
+from slack_receiver import Queue, handle, verify, log_status
 
 SECRET = "test-signing-secret"
 def sign(ts, body):
@@ -45,3 +46,13 @@ class SlackReceiverTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class LogStatusTest(unittest.TestCase):
+    def test_log_has_status_no_body_or_secret(self):
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            log_status("POST", "/webhooks/slack", 401, "url_verification", True)
+        out = buf.getvalue()
+        self.assertIn("status=401", out)
+        self.assertIn("type=url_verification", out)
+        self.assertNotIn("challenge", out)
