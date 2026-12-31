@@ -91,6 +91,11 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--corpus", default="benchmarks/harness/minimal_corpus.json")
+    parser.add_argument(
+        "--corpus-v1",
+        action="store_true",
+        help="measure the gate fixtures from benchmarks/corpus instead of a JSON corpus",
+    )
     parser.add_argument("--out", default="-")
     parser.add_argument("--git-sha", default=None)
     parser.add_argument("--generated-by", default="local", choices=("local", "ci"))
@@ -103,8 +108,18 @@ def main(argv: list[str] | None = None) -> int:
             ).strip()
         except Exception:
             sha = "unknown"
+    if args.corpus_v1:
+        from benchmarks.corpus.generators import FIXTURES, generate
+
+        fixtures = [
+            adapt_transcript(fixture, generate(fixture.id))
+            for fixture in FIXTURES
+            if fixture.gate
+        ]
+    else:
+        fixtures = load_corpus_json(args.corpus)
     artifact = run_corpus(
-        load_corpus_json(args.corpus),
+        fixtures,
         TiktokenTokenizer(),
         git_sha=sha,
         generated_by=args.generated_by,
