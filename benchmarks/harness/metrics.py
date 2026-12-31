@@ -30,13 +30,15 @@ class TiktokenTokenizer:
         return self._encoding.encode_ordinary(text)
 
 
-def payload_scope(result: dict[str, Any]) -> Any:
+def payload_scope(result: dict[str, Any], category: str | None = None) -> Any:
     """Payload per spec v1.
 
     tools/list: the tools array only. Protocol error: the error object
     itself. Otherwise content + structuredContent + isError, excluding
     the JSON-RPC wrapper and diagnostics.
     """
+    if category == "handshake":
+        return result
     if "tools" in result:
         return result["tools"]
     if "code" in result and "message" in result:
@@ -60,9 +62,10 @@ def measure_fixture(fixture: dict[str, Any], tokenizer: Tokenizer) -> dict[str, 
     """Measure one fixture: {request, result} plus manifest metadata."""
     result = fixture["result"]
     request = fixture.get("request", {})
-    payload = measure(payload_scope(result), tokenizer)
+    payload = measure(payload_scope(result, fixture.get("category")), tokenizer)
     envelope = measure(result, tokenizer)
-    transcript = measure({"request": request, "result": result}, tokenizer)
+    response = fixture.get("response") or {"jsonrpc": "2.0", "id": 1, "result": result}
+    transcript = measure({"request": request, "response": response}, tokenizer)
     duplication = {
         "content_tokens": measure(result.get("content", []), tokenizer)["tokens"],
         "structured_tokens": measure(
