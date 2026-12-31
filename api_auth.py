@@ -14,9 +14,8 @@ When the file is absent (or ``enabled`` is false) authentication is disabled and
 the server stays localhost-only by convention. When enabled, every route except
 ``/healthz`` requires ``Authorization: Bearer <key>`` (or ``X-API-Key: <key>``).
 There is no OAuth flow or login redirect: anyone with a configured key is allowed.
-A key named ``muse`` is a dedicated participant identity and is recorded in the
-ASGI scope for workflow author mapping. Other key names keep the existing
-transport-based Grok/Dot behaviour in ``server.py``.
+Key names are labels only; every configured key has the same access. The matched
+key name is recorded in the ASGI scope as ``api_key_name``.
 """
 
 from __future__ import annotations
@@ -34,7 +33,6 @@ AUTH_CONFIG_PATH = security.CONFIG_PATH.parent / "auth.json"
 MIN_KEY_LENGTH = 20
 PUBLIC_PATHS = frozenset({"/healthz"})
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-PARTICIPANT_BY_KEY_NAME = {"muse": "muse"}
 
 
 class ApiAuthConfigError(ValueError):
@@ -53,21 +51,6 @@ def valid_api_key_shape(token: str) -> bool:
         and "REPLACE" not in token
         and not any(ch.isspace() or ord(ch) < 32 for ch in token)
     )
-
-
-def participant_for_key_name(name: str | None) -> str | None:
-    """Return the dedicated participant for a key name, if one is mapped."""
-    if not isinstance(name, str):
-        return None
-    return PARTICIPANT_BY_KEY_NAME.get(name.strip().lower())
-
-
-def authenticated_participant(scope: Any) -> str | None:
-    """Return the participant recorded by the auth middleware for this scope."""
-    if not isinstance(scope, dict):
-        return None
-    participant = scope.get("api_key_participant")
-    return participant if participant == "muse" else None
 
 
 def load_api_keys(path: Path | None = None) -> list[tuple[str, str]] | None:
@@ -165,9 +148,6 @@ class StaticBearerAuthMiddleware:
                     matched_name = name
             if matched_name is not None:
                 scope["api_key_name"] = matched_name
-                participant = participant_for_key_name(matched_name)
-                if participant is not None:
-                    scope["api_key_participant"] = participant
                 await self.app(scope, receive, send)
                 return
 

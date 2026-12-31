@@ -120,43 +120,21 @@ class ApiKeyConfigTests(unittest.TestCase):
         self.assertFalse(api_auth.valid_api_key_shape("REPLACE-" + "a" * 30))
 
 
-class ParticipantIdentityTests(unittest.TestCase):
-    def test_muse_key_maps_to_participant_and_other_keys_do_not(self) -> None:
-        self.assertEqual(api_auth.participant_for_key_name("muse"), "muse")
-        self.assertEqual(api_auth.participant_for_key_name(" Muse "), "muse")
-        self.assertIsNone(api_auth.participant_for_key_name("grok"))
-        self.assertIsNone(api_auth.participant_for_key_name(None))
-
-    def test_middleware_records_muse_participant_in_scope(self) -> None:
+class KeyNameScopeTests(unittest.TestCase):
+    def test_middleware_records_only_matched_key_name_in_scope(self) -> None:
         captured = {}
-
         async def app(scope, receive, send):
             captured.update(scope)
-
         async def receive():
             return {"type": "http.request", "body": b""}
-
         async def send(message):
             raise AssertionError(f"unexpected response: {message}")
-
-        keys = [
-            ("grok", api_auth.hash_api_key("grok-test-api-key-0123456789abcdef")),
-            ("muse", api_auth.hash_api_key("muse-test-api-key-0123456789abcdef")),
-        ]
+        keys = [("muse", api_auth.hash_api_key("muse-test-api-key-0123456789abcdef"))]
         middleware = api_auth.StaticBearerAuthMiddleware(app, keys=keys)
-        scope = {
-            "type": "http",
-            "path": "/mcp",
-            "method": "POST",
-            "headers": [
-                (b"authorization", b"Bearer muse-test-api-key-0123456789abcdef"),
-                (b"cf-ray", b"test-ray"),
-            ],
-        }
+        scope = {"type": "http", "path": "/mcp", "method": "POST",
+                 "headers": [(b"authorization", b"Bearer muse-test-api-key-0123456789abcdef")]}
         anyio.run(middleware, scope, receive, send)
         self.assertEqual(captured["api_key_name"], "muse")
-        self.assertEqual(captured["api_key_participant"], "muse")
-        self.assertEqual(api_auth.authenticated_participant(captured), "muse")
 
 
 class StaticBearerIntegrationTests(unittest.TestCase):
@@ -307,7 +285,7 @@ class StaticBearerIntegrationTests(unittest.TestCase):
                         self.assertEqual(init.server_info.name, "local-dev-mcp")
                         self.assertRegex(init.server_info.version, r"^\d+\.\d+\.\d+$")
                         tools = await session.list_tools()
-                        self.assertEqual(len(tools.tools), 36)
+                        self.assertEqual(len(tools.tools), 29)
                         res = await session.call_tool("system_info", {})
                         self.assertFalse(res.is_error)
                         payload = json.loads(res.content[0].text)

@@ -8,7 +8,6 @@ from .github_client import post_pr_comment
 from .protocol import format_bus_message
 log=logging.getLogger('pr-bus-router')
 DEFAULT_GROK_WEBHOOK_URL='https://api2.cursor.sh/automations/webhook/2f8d91aa-d2a0-566b-b2af-824be80289f4'
-DEFAULT_GROK_SECRET_FILE='/home/asus/.config/ai-workflow-chat/grok-webhook.secret'
 async def dispatch(message,event:dict,delivery_id:str|None=None)->None:
     target=(message.target or '').lower().lstrip('@')
     payload={'from':message.sender,'to':message.target,'assignment':message.assignment,'round':message.round,'max_rounds':min(message.max_rounds,60),'body':message.body,'event':event}
@@ -20,10 +19,10 @@ async def dispatch(message,event:dict,delivery_id:str|None=None)->None:
             elif target=='grok':
                 url=os.environ.get('GROK_HOOK_URL') or os.environ.get('GROK_WEBHOOK_URL') or DEFAULT_GROK_WEBHOOK_URL
                 comment=event.get('comment') or {};event_id='grok-mention-'+secrets.token_urlsafe(12);now=int(time.time())
-                pointer={'eventId':event_id,'name':'workflow.grok_mention','timestamp':datetime.fromtimestamp(now,timezone.utc).isoformat(),'data':{'room_id':os.environ.get('WORKFLOW_ROOM_ID','workflow'),'task_id':message.assignment,'message_id':comment.get('id'),'target':'@grok','round':message.round,'submission_hash':hashlib.sha256((comment.get('body') or message.body).strip().encode()).hexdigest()}}
+                pointer={'eventId':event_id,'name':'bus.grok_mention','timestamp':datetime.fromtimestamp(now,timezone.utc).isoformat(),'data':{'channel_id':os.environ.get('BUS_CHANNEL_ID','github-pr-bus'),'task_id':message.assignment,'message_id':comment.get('id'),'target':'@grok','round':message.round,'submission_hash':hashlib.sha256((comment.get('body') or message.body).strip().encode()).hexdigest()}}
                 body=json.dumps(pointer,separators=(',',':')).encode();headers={'Content-Type':'application/json'}
-                secret_file=Path(os.environ.get('GROK_WEBHOOK_SECRET_FILE',DEFAULT_GROK_SECRET_FILE))
-                if secret_file.is_file():
+                secret_file=Path(os.environ['GROK_WEBHOOK_SECRET_FILE']) if os.environ.get('GROK_WEBHOOK_SECRET_FILE') else None
+                if secret_file is not None and secret_file.is_file():
                     secret=secret_file.read_text().strip();key=base64.b64decode(secret[6:]) if secret.startswith('whsec_') else secret.encode();timestamp=str(now);sig=base64.b64encode(hmac.new(key,f'{event_id}.{timestamp}.'.encode()+body,hashlib.sha256).digest()).decode();headers.update({'webhook-id':event_id,'webhook-timestamp':timestamp,'webhook-signature':'v1,'+sig})
                 r=await client.post(url,content=body,headers=headers)
             else:

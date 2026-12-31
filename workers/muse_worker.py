@@ -35,6 +35,6 @@ async def muse_hook(request:Request):
                 posted=await post_pr_comment(text);return {'status':'reply_posted','comment_id':posted.get('id'),'url':posted.get('html_url')}
             except Exception as exc:
                 return {'status':'reply_failed','error':type(exc).__name__}
-        return {'status':'accepted','fallback':'wait_for_mention on port 8765 remains available'}
+        return {'status':'accepted'}
 if __name__=='__main__':
     import uvicorn;uvicorn.run(app,host='127.0.0.1',port=8768)
