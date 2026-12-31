@@ -1,0 +1,52 @@
+name: Benchmarks
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - "benchmarks/**"
+      - "tests/test_benchmark_harness.py"
+      - ".github/workflows/benchmarks.yml"
+  push:
+    branches: [main]
+    paths:
+      - "benchmarks/**"
+      - "tests/test_benchmark_harness.py"
+      - ".github/workflows/benchmarks.yml"
+
+jobs:
+  benchmark-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned benchmark dependency
+        run: python -m pip install --disable-pip-version-check "tiktoken==0.14.0"
+      - name: Harness acceptance tests
+        run: python -m unittest tests.test_benchmark_harness -v
+      - name: Corpus tests
+        run: |
+          if [ -d benchmarks/corpus ]; then
+            python -m unittest discover -s benchmarks/corpus -v
+          fi
+      - name: Generate benchmark artifact
+        run: >-
+          python -m benchmarks.harness.runner
+          --corpus benchmarks/harness/minimal_corpus.json
+          --out benchmark-artifact.json
+          --generated-by ci
+      - name: Exact gate vs committed baseline
+        run: >-
+          python -m benchmarks.harness.compare
+          --baseline benchmarks/baseline.json
+          --candidate benchmark-artifact.json
+      - name: Upload benchmark artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-artifact
+          path: benchmark-artifact.json

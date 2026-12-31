@@ -1,0 +1,141 @@
+{
+  "corpus_version": 1,
+  "fixtures": [
+    {
+      "category": "tools_list",
+      "size_band": "small",
+      "lossiness_class": "must-not-truncate",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": {}
+      },
+      "result": {
+        "tools": [
+          {
+            "name": "system_info",
+            "description": "Host summary",
+            "inputSchema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "resultType": "complete",
+        "ttlMs": 5000,
+        "cacheScope": "private"
+      },
+      "id": "tools.list.small"
+    },
+    {
+      "category": "system_info",
+      "size_band": "small",
+      "lossiness_class": "lossless",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+          "name": "system_info",
+          "arguments": {}
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"hostname\":\"synthetic-host\",\"os\":\"Linux\"}"
+          }
+        ],
+        "structuredContent": {
+          "hostname": "synthetic-host",
+          "os": "Linux"
+        },
+        "isError": false
+      },
+      "id": "system.info.small"
+    },
+    {
+      "category": "exec",
+      "size_band": "small",
+      "lossiness_class": "must-not-truncate",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {
+          "name": "run_command",
+          "arguments": {
+            "command": "false"
+          }
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "exit_code=1 stderr=synthetic failure"
+          }
+        ],
+        "structuredContent": {
+          "ok": false,
+          "exit_code": 1,
+          "stderr": "synthetic failure"
+        },
+        "isError": false
+      },
+      "id": "exec.failure.small"
+    },
+    {
+      "category": "acceptance",
+      "size_band": "tiny",
+      "lossiness_class": "lossless",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 99,
+        "method": "tools/call",
+        "params": {
+          "name": "system_info",
+          "arguments": {}
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "ok"
+          }
+        ],
+        "structuredContent": {
+          "timestamp": "2026-12-31T00:00:00Z",
+          "path": "/home/synthetic/project",
+          "session_id": "abc123"
+        },
+        "isError": false
+      },
+      "id": "volatile.fields"
+    },
+    {
+      "category": "handshake",
+      "size_band": "small",
+      "lossiness_class": "must-not-truncate",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "server/discover",
+        "params": {}
+      },
+      "result": {
+        "resultType": "complete",
+        "serverInfo": {
+          "name": "simple-mcp",
+          "version": "synthetic"
+        },
+        "ttlMs": 0,
+        "cacheScope": "private"
+      },
+      "id": "handshake.discover"
+    }
+  ]
+}
