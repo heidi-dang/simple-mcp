@@ -21,8 +21,11 @@ they can be picked up by polling. It does not reply by itself.
 4. Optionally add `SLACK_BOT_USER_ID=U...` (the bot user ID) so plain
    message events mentioning the bot are queued too.
 5. Restart the service: `systemctl --user restart slack-receiver.service`.
-   Slack verifies the request URL automatically; the receiver answers the
-   challenge once the signing secret is set.
+6. Back in the Slack app settings under **Event Subscriptions**, save or
+   re-verify the request URL
+   `https://workflow.tnaprovider.com.au/webhooks/slack`. It only verifies
+   after the signing secret is set, because the receiver fails closed
+   without it. Turn event subscriptions on if Slack asks.
 
 Until the signing secret is set the webhook fails closed with HTTP 503.
 Signatures are verified with the Slack `v0` HMAC scheme and requests older
