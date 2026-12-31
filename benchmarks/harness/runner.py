@@ -77,6 +77,7 @@ def adapt_transcript(meta: Any, transcript: dict[str, Any]) -> dict[str, Any]:
         "lossiness_class": get("lossiness"),
         "request": request,
         "result": response.get("result", response.get("error", {})),
+        "response": response,
     }
 
 
