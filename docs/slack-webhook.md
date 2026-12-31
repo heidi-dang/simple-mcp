@@ -30,3 +30,10 @@ they can be picked up by polling. It does not reply by itself.
 Until the signing secret is set the webhook fails closed with HTTP 503.
 Signatures are verified with the Slack `v0` HMAC scheme and requests older
 than five minutes are rejected. Duplicate event IDs are dropped.
+
+## Pending count
+
+`GET https://workflow.tnaprovider.com.au/webhooks/slack/status` returns
+only `{"pending": N}`. It exposes no message content or identifiers, so a
+watcher can poll it and wake the worker only when the count is above zero.
+The full queue remains loopback-only.

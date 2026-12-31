@@ -1,7 +1,7 @@
 import hashlib, hmac, io, os, sys, tempfile, time, unittest
 from contextlib import redirect_stderr
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from slack_receiver import Queue, handle, verify, log_status
+from slack_receiver import Queue, handle, verify, log_status, pending_status
 
 SECRET = "test-signing-secret"
 def sign(ts, body):
@@ -39,6 +39,17 @@ class SlackReceiverTest(unittest.TestCase):
             status, body = handle({"type": "event_callback", "event_id": "Ev2", "event": event}, self.q)
             self.assertEqual(body, {"ok": True, "ignored": True})
         self.assertEqual(self.q.pending(), [])
+    def test_pending_status_count_only(self):
+        self.assertEqual(pending_status(self.q), {"pending": 0})
+        payload = {"type": "event_callback", "event_id": "EvStatus",
+                   "event": {"type": "app_mention", "channel": "C1", "user": "U1",
+                             "ts": "1", "text": "<@U9> hello"}}
+        handle(payload, self.q)
+        body = pending_status(self.q)
+        self.assertEqual(body, {"pending": 1})
+        self.assertEqual(set(body), {"pending"})
+        self.q.ack("EvStatus")
+        self.assertEqual(pending_status(self.q), {"pending": 0})
     def test_message_mention_queued(self):
         payload = {"type": "event_callback", "event_id": "Ev3",
                    "event": {"type": "message", "channel": "C1", "user": "U1", "ts": "1", "text": "@muse hi"}}

@@ -45,6 +45,9 @@ class Queue:
             "SELECT * FROM slack_queue WHERE status='pending' ORDER BY received_at LIMIT ?",
             (max(1, min(limit, 100)),)).fetchall()
         return [dict(r) for r in rows]
+    def pending_count(self):
+        return self.db.execute(
+            "SELECT COUNT(*) FROM slack_queue WHERE status='pending'").fetchone()[0]
     def ack(self, event_id):
         cur = self.db.execute("UPDATE slack_queue SET status='done' WHERE event_id=?", (event_id,))
         self.db.commit()
@@ -79,6 +82,9 @@ def handle(payload, queue, bot_user_id=""):
 
 QUEUE = None
 
+def pending_status(queue):
+    return {"pending": queue.pending_count()}
+
 def log_status(method, path, status, payload_type="", sig_present=False):
     print(f"slack_receiver {method} {path} status={status} type={payload_type or '-'} sig={'present' if sig_present else 'absent'}", file=sys.stderr, flush=True)
 
@@ -96,6 +102,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/healthz":
             self._send(200, {"ok": True, "configured": bool(os.environ.get("SLACK_SIGNING_SECRET"))})
+        elif url.path == "/webhooks/slack/status":
+            self._send(200, pending_status(QUEUE))
         elif url.path == "/queue":
             limit = int(parse_qs(url.query).get("limit", ["20"])[0])
             self._send(200, {"ok": True, "events": QUEUE.pending(limit)})
