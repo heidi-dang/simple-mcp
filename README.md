@@ -68,7 +68,18 @@ and actual authenticated MCP tool calls. Never tunnel the unrestricted local por
   `--install-dir` and configured port, verifies service startup, and falls back from git to archive download.
 - **Cleaner uninstall lifecycle**: stops/collects transient task scopes before removing state and
   recovers custom install directories via the install marker.
-- **Automated tests and CI**: `tests/` covers protocol discovery, modern/legacy MCP calls, all 29 tools,
+
+### Compact tool surface
+
+By default the server advertises 13 tools. Narrow file, git, task and terminal
+operations are grouped as `file_ops`, `git_ops`, `task_ops` and `terminal_ops`,
+each taking an `action` plus an `arguments` object with the same fields as the
+previous individual tools. This is a breaking change for clients that call the
+old names (`list_files`, `write_file`, `git_status`, `terminal_list`, and so
+on). Set `MCP_COMPACT_TOOLS=0` in the service environment to restore the
+legacy 29-tool surface while clients migrate.
+
+- **Automated tests and CI**: `tests/` covers protocol discovery, modern/legacy MCP calls, all 13 tools,
   task idempotency/rolling tail/restart adoption/escaped-child termination; `.github/workflows/ci.yml`
   runs on Python 3.12.
 
@@ -144,7 +155,9 @@ journalctl --user -u local-mcp.service -f
 
 ## Tools
 
-| Tool | What it does |
+Grouped rows below are actions of `file_ops`, `git_ops`, `task_ops` and `terminal_ops` in the default compact surface.
+
+| Tool / action | What it does |
 | --- | --- |
 | `system_info` | OS, kernel, CPU, RAM, disk usage, uptime, default roots |
 | `list_files` | List any directory (root fallback for root-only paths) |
@@ -182,12 +195,12 @@ Example calls once connected:
 {"tool": "run_command", "arguments": {"command": "sudo -n apt-get update && sudo -n apt-get install -y jq", "timeout": 300}}
 {"tool": "run_command", "arguments": {"command": "npm run dev", "cwd": "~/Workspace/app", "background": true, "timeout": 3600, "idempotency_key": "dev-server-app"}}
 {"tool": "read_file", "arguments": {"path": "/etc/hosts"}}
-{"tool": "write_file", "arguments": {"path": "/etc/myapp/config.toml", "content": "..."}}
-{"tool": "edit_file", "arguments": {"path": "~/Workspace/app/src/main.py", "old_text": "DEBUG = True", "new_text": "DEBUG = False", "dry_run": true}}
-{"tool": "git_summary", "arguments": {"path": "~/Workspace/app"}}
+{"tool": "file_ops", "arguments": {"action": "write", "arguments": {"path": "/etc/myapp/config.toml", "content": "..."}}}
+{"tool": "file_ops", "arguments": {"action": "edit", "arguments": {"path": "~/Workspace/app/src/main.py", "old_text": "DEBUG = True", "new_text": "DEBUG = False", "dry_run": true}}}
+{"tool": "git_ops", "arguments": {"action": "summary", "arguments": {"path": "~/Workspace/app"}}}
 {"tool": "detect_project", "arguments": {"path": "~/Workspace/app"}}
 {"tool": "run_tests", "arguments": {"path": "~/Workspace/app", "extra_args": "-q", "background": true}}
-{"tool": "terminal_start", "arguments": {"command": "npm run dev", "cwd": "~/Workspace/app"}}
+{"tool": "terminal_ops", "arguments": {"action": "start", "arguments": {"command": "npm run dev", "cwd": "~/Workspace/app"}}}
 {"tool": "opencode_task", "arguments": {"prompt": "Add pytest coverage for utils.py", "path": "~/Workspace/app"}}
 ```
 
@@ -768,7 +781,7 @@ bash -n install.sh uninstall.sh cloudflared-run
 CI runs the same dependency installation, syntax checks, and test suite on Python 3.12 via
 `.github/workflows/ci.yml`.
 
-The automated `tests/` suite covers `2026-07-28` discovery, modern and legacy MCP tool calls, all 29
+The automated `tests/` suite covers `2026-07-28` discovery, modern and legacy MCP tool calls, all 13
 tools, multi round-trip requests (`ask_user`), the tasks extension (`tasks/get`/`update`/`cancel`), task idempotency, rolling-tail output, restart adoption, whole-cgroup killing of escaped
 children, static Bearer/API-key auth (401 challenges for missing/wrong keys, no OAuth metadata
 bypass, public host header, authenticated MCP session), and the Cloudflare launcher. It uses isolated

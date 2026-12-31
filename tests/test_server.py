@@ -1,4 +1,4 @@
-"""Integration test for MCP 2026-07-28 discovery and all 29 tools."""
+"""Integration test for MCP 2026-07-28 discovery and all 13 tools."""
 
 from __future__ import annotations
 
@@ -23,16 +23,7 @@ import httpx2  # noqa: E402
 from mcp import ClientSession  # noqa: E402
 from mcp.client.streamable_http import streamable_http_client  # noqa: E402
 
-EXPECTED_TOOLS = {
-    "system_info", "list_files", "read_file", "write_file", "edit_file",
-    "delete_path", "move_path", "make_dir", "file_info", "find_files",
-    "search_files", "detect_project", "run_command", "git_status", "git_summary",
-    "git_diff", "git_log", "run_tests", "terminal_start", "terminal_read",
-    "terminal_write", "terminal_kill", "terminal_list", "opencode_task",
-    "task_status", "wait_for_task", "cancel_task", "list_tasks",
-    # MCP 2026-07-28 multi round-trip requests (elicitation/roots via inputRequests).
-    "ask_user",
-}
+EXPECTED_TOOLS = {"system_info","read_file","find_files","search_files","detect_project","run_command","run_tests","opencode_task","ask_user","file_ops","git_ops","task_ops","terminal_ops"}
 
 DISCOVER_ENVELOPE = {
     "jsonrpc": "2.0",
@@ -163,7 +154,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(server_info.get("name"), "local-dev-mcp")
         self.assertEqual(server_info.get("version"), self.server_version)
 
-    def test_legacy_initialize_and_all_29_tools(self) -> None:
+    def test_legacy_initialize_and_all_13_tools(self) -> None:
         async def run() -> None:
             async with httpx2.AsyncClient(timeout=20.0) as http_client:
                 async with streamable_http_client(self.url, http_client=http_client) as (read, write):
@@ -174,7 +165,7 @@ class ServerIntegrationTests(unittest.TestCase):
                         tools = await session.list_tools()
                         names = {t.name for t in tools.tools}
                         self.assertEqual(names, EXPECTED_TOOLS)
-                        self.assertEqual(len(names), 29)
+                        self.assertEqual(len(names), 13)
                         res = await session.call_tool("system_info", {})
                         self.assertFalse(res.is_error)
                         payload = json.loads(res.content[0].text)
@@ -224,7 +215,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(code, 200, body)
         tools = body["result"]["tools"]
         self.assertEqual({t["name"] for t in tools}, EXPECTED_TOOLS)
-        self.assertEqual(len(tools), 29)
+        self.assertEqual(len(tools), 13)
 
         call_payload = {
             "jsonrpc": "2.0",

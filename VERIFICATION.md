@@ -12,7 +12,7 @@ Historical record of the protocol upgrade, covering only the current MCP surface
 
 ## Current surface
 
-- 29 MCP tools: filesystem/shell/Git/test/terminal/task tools plus `ask_user`.
+- 13 MCP tools (compact surface; MCP_COMPACT_TOOLS=0 restores the legacy 29): filesystem/shell/Git/test/terminal/task tools plus `ask_user`.
 - Static Bearer/API-key auth: key names are labels only; no per-key identity
   mapping or role semantics.
 - The GitHub PR Agent Bus (`bus/`, `workers/`) is separate from the MCP server
