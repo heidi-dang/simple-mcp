@@ -2,16 +2,16 @@
   "category_totals": {
     "acceptance": {
       "envelope": {
-        "tokens": 23,
-        "wire_bytes": 80
+        "tokens": 42,
+        "wire_bytes": 163
       },
       "payload": {
-        "tokens": 23,
-        "wire_bytes": 80
+        "tokens": 42,
+        "wire_bytes": 163
       },
       "transcript": {
-        "tokens": 53,
-        "wire_bytes": 188
+        "tokens": 89,
+        "wire_bytes": 315
       }
     },
     "exec": {
@@ -24,22 +24,22 @@
         "wire_bytes": 167
       },
       "transcript": {
-        "tokens": 77,
-        "wire_bytes": 292
+        "tokens": 94,
+        "wire_bytes": 335
       }
     },
     "system_info": {
       "envelope": {
-        "tokens": 36,
-        "wire_bytes": 140
+        "tokens": 42,
+        "wire_bytes": 168
       },
       "payload": {
-        "tokens": 36,
-        "wire_bytes": 140
+        "tokens": 42,
+        "wire_bytes": 168
       },
       "transcript": {
-        "tokens": 66,
-        "wire_bytes": 248
+        "tokens": 89,
+        "wire_bytes": 319
       }
     },
     "tools_list": {
@@ -48,12 +48,12 @@
         "wire_bytes": 171
       },
       "payload": {
-        "tokens": 27,
-        "wire_bytes": 111
+        "tokens": 25,
+        "wire_bytes": 101
       },
       "transcript": {
-        "tokens": 64,
-        "wire_bytes": 244
+        "tokens": 82,
+        "wire_bytes": 287
       }
     }
   },
@@ -63,8 +63,8 @@
     {
       "category": "tools_list",
       "derived_overhead": {
-        "envelope_minus_payload_tokens": 16,
-        "transcript_minus_envelope_tokens": 21
+        "envelope_minus_payload_tokens": 18,
+        "transcript_minus_envelope_tokens": 39
       },
       "duplication": {
         "content_tokens": 1,
@@ -78,12 +78,12 @@
           "wire_bytes": 171
         },
         "payload": {
-          "tokens": 27,
-          "wire_bytes": 111
+          "tokens": 25,
+          "wire_bytes": 101
         },
         "transcript": {
-          "tokens": 64,
-          "wire_bytes": 244
+          "tokens": 82,
+          "wire_bytes": 287
         }
       },
       "size_band": "small",
@@ -94,26 +94,26 @@
       "category": "system_info",
       "derived_overhead": {
         "envelope_minus_payload_tokens": 0,
-        "transcript_minus_envelope_tokens": 30
+        "transcript_minus_envelope_tokens": 47
       },
       "duplication": {
         "content_tokens": 22,
-        "structured_tokens": 5
+        "structured_tokens": 11
       },
       "id": "system.info.small",
       "lossiness_class": "lossless",
       "scopes": {
         "envelope": {
-          "tokens": 36,
-          "wire_bytes": 140
+          "tokens": 42,
+          "wire_bytes": 168
         },
         "payload": {
-          "tokens": 36,
-          "wire_bytes": 140
+          "tokens": 42,
+          "wire_bytes": 168
         },
         "transcript": {
-          "tokens": 66,
-          "wire_bytes": 248
+          "tokens": 89,
+          "wire_bytes": 319
         }
       },
       "size_band": "small",
@@ -124,7 +124,7 @@
       "category": "exec",
       "derived_overhead": {
         "envelope_minus_payload_tokens": 0,
-        "transcript_minus_envelope_tokens": 33
+        "transcript_minus_envelope_tokens": 50
       },
       "duplication": {
         "content_tokens": 19,
@@ -142,8 +142,8 @@
           "wire_bytes": 167
         },
         "transcript": {
-          "tokens": 77,
-          "wire_bytes": 292
+          "tokens": 94,
+          "wire_bytes": 335
         }
       },
       "size_band": "small",
@@ -154,26 +154,26 @@
       "category": "acceptance",
       "derived_overhead": {
         "envelope_minus_payload_tokens": 0,
-        "transcript_minus_envelope_tokens": 30
+        "transcript_minus_envelope_tokens": 47
       },
       "duplication": {
         "content_tokens": 11,
-        "structured_tokens": 1
+        "structured_tokens": 22
       },
       "id": "volatile.fields",
       "lossiness_class": "lossless",
       "scopes": {
         "envelope": {
-          "tokens": 23,
-          "wire_bytes": 80
+          "tokens": 42,
+          "wire_bytes": 163
         },
         "payload": {
-          "tokens": 23,
-          "wire_bytes": 80
+          "tokens": 42,
+          "wire_bytes": 163
         },
         "transcript": {
-          "tokens": 53,
-          "wire_bytes": 188
+          "tokens": 89,
+          "wire_bytes": 315
         }
       },
       "size_band": "tiny",
@@ -183,8 +183,8 @@
     {
       "category": "handshake",
       "derived_overhead": {
-        "envelope_minus_payload_tokens": 30,
-        "transcript_minus_envelope_tokens": 22
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 40
       },
       "duplication": {
         "content_tokens": 1,
@@ -198,12 +198,12 @@
           "wire_bytes": 115
         },
         "payload": {
-          "tokens": 1,
-          "wire_bytes": 2
+          "tokens": 31,
+          "wire_bytes": 115
         },
         "transcript": {
-          "tokens": 53,
-          "wire_bytes": 193
+          "tokens": 71,
+          "wire_bytes": 236
         }
       },
       "size_band": "small",
