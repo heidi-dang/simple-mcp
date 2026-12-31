@@ -57,6 +57,29 @@ def load_corpus_json(path: str | Path) -> list[dict[str, Any]]:
     return data
 
 
+def adapt_transcript(meta: Any, transcript: dict[str, Any]) -> dict[str, Any]:
+    """Adapt a corpus generator transcript to the runner fixture shape.
+
+    meta: registry entry (dataclass or dict) with id/category/size_band/
+    lossiness. transcript: {"request": {...}, "response": {"result"|"error": ...}}
+    """
+    get = (lambda k: meta.get(k)) if isinstance(meta, dict) else (
+        lambda k: getattr(meta, k, None)
+    )
+    request = transcript.get("request", {})
+    response = transcript.get("response", {})
+    params = request.get("params", {}) if isinstance(request, dict) else {}
+    return {
+        "id": get("id"),
+        "category": get("category"),
+        "tool": params.get("name", request.get("method")),
+        "size_band": get("size_band"),
+        "lossiness_class": get("lossiness"),
+        "request": request,
+        "result": response.get("result", response.get("error", {})),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI: corpus JSON -> benchmark artifact JSON."""
     import argparse
