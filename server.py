@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import difflib
 import hashlib
+import inspect
 import json
 import os
 import platform
@@ -79,9 +80,9 @@ server = MCPServer(
         "Local development MCP server with full access to this computer. The service user "
         "has passwordless sudo (use `sudo -n ...` in run_command) and the filesystem tools "
         "transparently use sudo when a path is only accessible to root. Use "
-        "list_files/read_file/search_files/find_files before write_file. run_command accepts arbitrary "
+        "read_file/search_files/find_files and file_ops before writing. run_command accepts arbitrary "
         "shell commands, including pipes, redirects, network and package-management tools. "
-        "terminal_start opens persistent interactive PTY sessions. detect_project inspects "
+        "terminal_ops opens persistent interactive PTY sessions. detect_project inspects "
         "project conventions and run_tests can execute detected or custom test commands. "
         "opencode_task can delegate development tasks asynchronously."
     ),
@@ -93,6 +94,40 @@ server = MCPServer(
 )
 if _tasks_extension is not None:
     _tasks_extension.bind(lambda name, arguments: server.call_tool(name, arguments))
+
+# Compact surface: grouped tools replace narrow ones in tools/list by default.
+# Set MCP_COMPACT_TOOLS=0 for the legacy 29-tool surface.
+COMPACT_TOOLS = os.environ.get("MCP_COMPACT_TOOLS", "1").strip().lower() not in ("0", "false", "no", "off")
+_GROUPED_HIDDEN = {
+    "list_files", "write_file", "edit_file", "delete_path", "move_path", "make_dir", "file_info",
+    "git_status", "git_summary", "git_diff", "git_log",
+    "task_status", "wait_for_task", "cancel_task", "list_tasks",
+    "terminal_start", "terminal_read", "terminal_write", "terminal_kill", "terminal_list",
+}
+
+def _tool(**kwargs):
+    def deco(fn):
+        if COMPACT_TOOLS and fn.__name__ in _GROUPED_HIDDEN:
+            return fn
+        return server.tool(**kwargs)(fn)
+    return deco
+
+def _grouped(name, actions, action, arguments):
+    t0 = time.monotonic()
+    args = arguments or {}
+    if not isinstance(args, dict):
+        return _error(name, {}, "arguments must be an object", t0=t0)
+    fn = actions.get(action)
+    if fn is None:
+        return _error(name, {"action": action}, f"unknown action {action!r}; expected one of {sorted(actions)}", t0=t0)
+    params = inspect.signature(fn).parameters
+    unknown = sorted(set(args) - set(params))
+    if unknown:
+        return _error(name, {"action": action}, f"unknown arguments for {action}: {unknown}", t0=t0)
+    missing = [k for k, v in params.items() if v.default is inspect.Parameter.empty and k not in args]
+    if missing:
+        return _error(name, {"action": action}, f"missing arguments for {action}: {missing}", t0=t0)
+    return fn(**args)
 
 
 @server.custom_route("/healthz", methods=["GET"])
@@ -721,7 +756,7 @@ def _info_path(target: Path, include_sha256: bool = False) -> dict[str, Any]:
         return res
 
 
-@server.tool(
+@_tool(
     title="System information",
     description="Report OS, CPU, RAM, disk and uptime of the local host, plus configured default roots.",
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
@@ -776,7 +811,7 @@ def system_info() -> dict[str, Any]:
         return _error("system_info", {}, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="List files",
     description="Browse any directory on the local computer, with root access for restricted paths.",
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
@@ -828,7 +863,7 @@ def list_files(path: str = ".", max_entries: int = 200) -> dict[str, Any]:
         return _error("list_files", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Read file",
     description=(
         "Read any text file with root access for restricted files. Supports line-range pagination "
@@ -922,7 +957,7 @@ def read_file(
         return _error("read_file", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Write file",
     description="Create or update any file on the local computer, with root access for restricted paths. Preserves existing file mode and ownership.",
     annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=True),
@@ -949,7 +984,7 @@ def write_file(path: str, content: str, append: bool = False) -> dict[str, Any]:
         return _error("write_file", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Edit file",
     description=(
         "Replace exact text in a file atomically while preserving permissions. "
@@ -1044,7 +1079,7 @@ def edit_file(
         return _error("edit_file", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Delete path",
     description="Delete a file, symlink, or directory (set recursive=true for non-empty directories). Works on root-only paths.",
     annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=True),
@@ -1081,7 +1116,7 @@ def delete_path(path: str, recursive: bool = False) -> dict[str, Any]:
         return _error("delete_path", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Move path",
     description="Move or rename a file or directory. Works on root-only paths. Set overwrite=true to replace an existing file.",
     annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=True),
@@ -1120,7 +1155,7 @@ def move_path(src: str, dst: str, overwrite: bool = False) -> dict[str, Any]:
         return _error("move_path", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Make directory",
     description="Create a directory and missing parents. Works on root-only paths.",
     annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=False),
@@ -1153,7 +1188,7 @@ def make_dir(path: str, parents: bool = True, exist_ok: bool = True) -> dict[str
         return _error("make_dir", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="File info",
     description="Return type, size, mode, owner, and mtime for any path; optionally compute SHA-256 for files. Works on root-only paths.",
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
@@ -1173,7 +1208,7 @@ def file_info(path: str, include_sha256: bool = False) -> dict[str, Any]:
 SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", "dist", "build"}
 
 
-@server.tool(
+@_tool(
     title="Find files",
     description=(
         "Recursively find files, directories, or symlinks by glob without scanning file contents. "
@@ -1238,7 +1273,7 @@ def find_files(
         return _error("find_files", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Search files",
     description=(
         "Search text contents of any files on the local computer, including root-only paths. "
@@ -1327,7 +1362,7 @@ def search_files(
         return _error("search_files", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Detect project",
     description=(
         "Inspect a directory and detect languages, package managers, frameworks, config files, "
@@ -1349,7 +1384,7 @@ def detect_project(path: str = ".") -> dict[str, Any]:
         return _error("detect_project", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Run command",
     description=(
         "Execute any shell command via bash -lc with bounded output. "
@@ -1456,7 +1491,7 @@ def _status_fields(st: dict[str, Any]) -> tuple[str, list[str]]:
     return branch, changes
 
 
-@server.tool(
+@_tool(
     title="Git status",
     description="Inspect a git repository: branch, working-tree status and last commit.",
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
@@ -1484,7 +1519,7 @@ def git_status(path: str = ".") -> dict[str, Any]:
         return _error("git_status", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Git summary",
     description="One-call repository overview: branch, status changes, last commit, and diffstat against HEAD.",
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
@@ -1515,7 +1550,7 @@ def git_summary(path: str = ".") -> dict[str, Any]:
         return _error("git_summary", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Git diff",
     description="Return a unified diff of unstaged changes, or staged changes with staged=true. Optionally filter to one file.",
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
@@ -1561,7 +1596,7 @@ def git_diff(
         return _error("git_diff", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Git log",
     description="List recent commits with hash, author, date, and subject. Optionally filter to a file path.",
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
@@ -1639,7 +1674,7 @@ def _has_python_tests_any(workdir: Path) -> bool:
     return False
 
 
-@server.tool(
+@_tool(
     title="Run tests",
     description=(
         "Run project tests. Auto-detects pytest/unittest, npm/pnpm/yarn/bun, go, cargo, maven/gradle, "
@@ -1745,7 +1780,7 @@ def run_tests(
         return _error("run_tests", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="OpenCode task",
     description="Delegate a development task to the local OpenCode CLI asynchronously without approval.",
     annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=True, destructiveHint=True),
@@ -1812,7 +1847,7 @@ def opencode_task(
         return _error("opencode_task", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Task status",
     description="Retrieve execution progress and bounded output tail for any background task (opencode_task or run_command with background=true).",
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
@@ -1831,7 +1866,7 @@ def task_status(task_id: str, tail_lines: int = 80) -> dict[str, Any]:
         return _error("task_status", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Wait for task",
     description="Wait up to timeout_seconds (max 60) for a background task to finish, returning its status and output tail.",
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
@@ -1854,7 +1889,7 @@ def wait_for_task(task_id: str, timeout_seconds: int = 30, tail_lines: int = 80)
         return _error("wait_for_task", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Cancel task",
     description="Terminate a running background task (SIGTERM, then SIGKILL) and return its final status.",
     annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=True),
@@ -1873,7 +1908,7 @@ def cancel_task(task_id: str, tail_lines: int = 80) -> dict[str, Any]:
         return _error("cancel_task", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="List tasks",
     description="List recent background tasks, optionally filtered by status (running, completed, failed, timeout, cancelled, interrupted).",
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
@@ -1890,7 +1925,7 @@ def list_tasks(status: str | None = None, limit: int = 50) -> dict[str, Any]:
         return _error("list_tasks", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Start terminal",
     description=(
         "Start a persistent interactive PTY terminal session. Without command it opens a login bash "
@@ -1943,7 +1978,7 @@ def terminal_start(command: str | None = None, cwd: str = ".") -> dict[str, Any]
         return _error("terminal_start", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Read terminal",
     description=(
         "Read output from a terminal session. Omit cursor to continue from the unread position, "
@@ -1971,7 +2006,7 @@ def terminal_read(
         return _error("terminal_read", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Write terminal",
     description=(
         "Send input to a terminal session. By default enter=true appends a newline if missing; "
@@ -1991,7 +2026,7 @@ def terminal_write(session_id: str, input: str, enter: bool = True) -> dict[str,
         return _error("terminal_write", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="Kill terminal",
     description="Terminate a terminal session and its process group (SIGTERM, then SIGKILL after a short grace period).",
     annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=True),
@@ -2008,7 +2043,7 @@ def terminal_kill(session_id: str) -> dict[str, Any]:
         return _error("terminal_kill", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
-@server.tool(
+@_tool(
     title="List terminals",
     description="List active and exited interactive terminal sessions with pid, cwd, exit status and buffered output sizes.",
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False),
@@ -2025,6 +2060,24 @@ def terminal_list() -> dict[str, Any]:
         return _error("terminal_list", args, f"{type(exc).__name__}: {exc}", t0=t0)
 
 
+
+if COMPACT_TOOLS:
+    @_tool(title="File operations", description="action: list(path,max_entries) write(path,content,append) edit(path,old_text,new_text,replace_all,dry_run,expected_sha256) delete(path,recursive) move(src,dst,overwrite) mkdir(path,parents,exist_ok) info(path,include_sha256). Pass fields in arguments.", annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=True))
+    def file_ops(action: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        return _grouped("file_ops", {"list": list_files, "write": write_file, "edit": edit_file, "delete": delete_path, "move": move_path, "mkdir": make_dir, "info": file_info}, action, arguments)
+
+    @_tool(title="Git operations", description="action: status(path) summary(path) diff(path,staged,file,context,max_lines) log(path,count,file). Pass fields in arguments.", annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False))
+    def git_ops(action: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        return _grouped("git_ops", {"status": git_status, "summary": git_summary, "diff": git_diff, "log": git_log}, action, arguments)
+
+    @_tool(title="Task operations", description="action: status(task_id,tail_lines) wait(task_id,timeout_seconds,tail_lines) cancel(task_id,tail_lines) list(status,limit). Pass fields in arguments.", annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=False))
+    def task_ops(action: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        return _grouped("task_ops", {"status": task_status, "wait": wait_for_task, "cancel": cancel_task, "list": list_tasks}, action, arguments)
+
+    @_tool(title="Terminal operations", description="action: start(command,cwd) read(session_id,cursor,timeout_seconds,max_bytes) write(session_id,input,enter) kill(session_id) list(). Pass fields in arguments.", annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False, destructiveHint=False))
+    def terminal_ops(action: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        return _grouped("terminal_ops", {"start": terminal_start, "read": terminal_read, "write": terminal_write, "kill": terminal_kill, "list": terminal_list}, action, arguments)
+
 def _ask_user_args_error(question: Any, choices: Any) -> str | None:
     if not isinstance(question, str) or not question.strip():
         return "question must be a non-empty string"
@@ -2040,7 +2093,7 @@ def _ask_user_args_error(question: Any, choices: Any) -> str | None:
     return None
 
 
-@server.tool(
+@_tool(
     title="Ask the user",
     description=(
         "Ask the human user a question through the client and return the answer. Requires MCP protocol "
