@@ -25,7 +25,7 @@ file creation, editing, directory management, development command execution, bui
 tests, dependency installation and scoped Git operations. It does not replace or
 weaken the existing unrestricted local server.
 
-Remote access is **disabled until configured**. Its standalone service listens on
+Remote access is **disabled until configured**. Its standalone remote-dev service listens on
 `127.0.0.1:8766` (change with `remote_dev_port` in `config.json`) and requires a
 working `remote-auth.json` GitHub OAuth configuration. Set exact dedicated project roots in
 `~/.config/local-mcp/config.json`:
@@ -68,7 +68,7 @@ and actual authenticated MCP tool calls. Never tunnel the unrestricted local por
   `--install-dir` and configured port, verifies service startup, and falls back from git to archive download.
 - **Cleaner uninstall lifecycle**: stops/collects transient task scopes before removing state and
   recovers custom install directories via the install marker.
-- **Automated tests and CI**: `tests/` covers protocol discovery, modern/legacy MCP calls, all 28 tools,
+- **Automated tests and CI**: `tests/` covers protocol discovery, modern/legacy MCP calls, all 29 tools,
   task idempotency/rolling tail/restart adoption/escaped-child termination; `.github/workflows/ci.yml`
   runs on Python 3.12.
 
@@ -507,9 +507,8 @@ If `auth.json` is absent or `enabled` is false, authentication is disabled (loca
 convention). If it is present but invalid, the server refuses to start rather than silently falling
 back to open access. `/healthz` reports `"auth": "bearer"` or `"auth": "none"` and remains public;
 `/mcp` and all other routes require a valid key whenever auth is enabled.
-A key named `muse` maps workflow posts to participant `muse` (`AI · muse`) even through
-Cloudflare. Other keys keep the transport mapping: Cloudflare posts as `AI · grok`, while local or
-OpenAI Secure MCP Tunnel posts as `AI · Dot`. Chief review submission remains Dot-only.
+Key names are labels only: every configured key has the same full access, regardless
+of name or transport.
 
 `mcpctl clear-api-keys` removes the configuration, stops the Cloudflare tunnel, and restarts the
 server with auth disabled. `mcpctl clear-cloudflare` removes Cloudflare credentials and stops the
@@ -769,7 +768,7 @@ bash -n install.sh uninstall.sh cloudflared-run
 CI runs the same dependency installation, syntax checks, and test suite on Python 3.12 via
 `.github/workflows/ci.yml`.
 
-The automated `tests/` suite covers `2026-07-28` discovery, modern and legacy MCP tool calls, all 32
+The automated `tests/` suite covers `2026-07-28` discovery, modern and legacy MCP tool calls, all 29
 tools, multi round-trip requests (`ask_user`), the tasks extension (`tasks/get`/`update`/`cancel`), task idempotency, rolling-tail output, restart adoption, whole-cgroup killing of escaped
 children, static Bearer/API-key auth (401 challenges for missing/wrong keys, no OAuth metadata
 bypass, public host header, authenticated MCP session), and the Cloudflare launcher. It uses isolated
@@ -837,29 +836,6 @@ Or from a checkout:
 ## License
 
 [MIT](LICENSE) © 2026 heidi-dang
-
-## Workflow long-poll waits
-
-`wait_for_mention(since_id, timeout_sec)` and `wait_for_assignment_update(assignment_id, since_id=None, timeout_sec=20)` are read-only long-polls over `workflow.sqlite` (opened `mode=ro` with `query_only`).
-
-- `timeout_sec` defaults to 20 seconds and is clamped to 0..600 seconds. The database is polled once per second, in slices of at most 15 seconds.
-- `wait_for_assignment_update` returns when a new report, question, chief review, assignment message or @grok/@dot/@muse mention referring to that assignment appears, or when the assignment status changes. With `since_id` omitted it starts from the latest message and the current status. On timeout it returns `timed_out: true` and `next_since_id`; pass `next_since_id` as `since_id` on the next call.
-
-Maximum safe timeout per transport:
-
-| Transport | Maximum wait per call | Why |
-|---|---|---|
-| Public Cloudflare hostname (request has `cf-ray` / `cf-connecting-ip`) | 85 seconds | Cloudflare Tunnel closes idle reads after about 100 seconds. Longer requests are clamped to 85 s and return `transport_limited: true` with a hint to call again. |
-| OpenAI Secure MCP Tunnel (local, no Cloudflare headers) | 600 seconds | No Cloudflare idle limit on this path. |
-| Local client on 127.0.0.1 | 600 seconds | Limited only by the client's own HTTP timeout. |
-
-This server returns a single JSON response (`json_response=True`), not an SSE stream, so progress notifications or SSE keep-alives cannot be sent during a wait. That is why Cloudflare calls are capped instead.
-
-
-
-## Workflow mention webhooks
-
-`post_reply`, assignment reports, reviews, and assignment creation dispatch mention webhooks through the workflow app. `@grok` and `@muse` are separate targets with per-agent echo filtering, deduplication, and 5-round caps per task. The Muse target defaults to the signed local receiver on port 8766; that receiver records receipts and returns HTTP 200, but Meta Muse still polls `wait_for_mention` / `wait_for_assignment_update` unless an external Muse automation URL is configured as `MUSE_WEBHOOK_URL`. Persist the latest `since_id` cursor between polling runs and avoid overlapping assignment work.
 
 ## Task extension defensive policy
 

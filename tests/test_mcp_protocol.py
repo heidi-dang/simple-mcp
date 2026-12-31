@@ -33,7 +33,7 @@ VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
 CAPS_KEY = "io.modelcontextprotocol/clientCapabilities"
 INFO_KEY = "io.modelcontextprotocol/clientInfo"
 MISSING = object()
-WORKFLOW_TOOLS = {"wait_for_mention", "post_reply", "get_assignment_status"}
+CORE_TOOLS = {"system_info", "ask_user"}
 
 
 def envelope(method: str = "server/discover", **params):
@@ -256,7 +256,7 @@ class ModernProtocolTests(ProtocolAssertions, unittest.TestCase):
                 status, response_headers, body = self.post(envelope("tools/list"), headers=headers)
                 self.assertEqual(status, 200, body)
                 names = {tool["name"] for tool in body["result"]["tools"]}
-                self.assertTrue(WORKFLOW_TOOLS <= names)
+                self.assertTrue(CORE_TOOLS <= names)
                 self.assertEqual(body["result"]["resultType"], "complete")
                 self.assertNotIn("mcp-session-id", response_headers)
 
@@ -309,7 +309,7 @@ class ModernProtocolTests(ProtocolAssertions, unittest.TestCase):
                 for params in ({}, {"_meta": {"progressToken": "legacy-progress"}}):
                     status, headers, body = self.post(legacy("tools/list", **params), version=version)
                     self.assertEqual(status, 200, body)
-                    self.assertTrue(WORKFLOW_TOOLS <= {t["name"] for t in body["result"]["tools"]})
+                    self.assertTrue(CORE_TOOLS <= {t["name"] for t in body["result"]["tools"]})
                     self.assertNotIn("mcp-session-id", headers)
 
                 status, _, body = self.post(
@@ -342,7 +342,7 @@ class ModernProtocolTests(ProtocolAssertions, unittest.TestCase):
                         init = await session.initialize()
                         self.assertEqual(init.server_info.name, "local-dev-mcp")
                         tools = await session.list_tools()
-                        self.assertTrue(WORKFLOW_TOOLS <= {tool.name for tool in tools.tools})
+                        self.assertTrue(CORE_TOOLS <= {tool.name for tool in tools.tools})
 
         anyio.run(run)
 

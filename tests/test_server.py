@@ -1,4 +1,4 @@
-"""Integration test for MCP 2026-07-28 discovery and all 31 tools."""
+"""Integration test for MCP 2026-07-28 discovery and all 29 tools."""
 
 from __future__ import annotations
 
@@ -30,14 +30,8 @@ EXPECTED_TOOLS = {
     "git_diff", "git_log", "run_tests", "terminal_start", "terminal_read",
     "terminal_write", "terminal_kill", "terminal_list", "opencode_task",
     "task_status", "wait_for_task", "cancel_task", "list_tasks",
-    # Additional workflow tools present in the imported live server baseline.
-    "wait_for_mention", "post_reply", "get_assignment_status",
     # MCP 2026-07-28 multi round-trip requests (elicitation/roots via inputRequests).
     "ask_user",
-    "create_assignment",
-    "submit_report",
-    "submit_review",
-    "wait_for_assignment_update",
 }
 
 DISCOVER_ENVELOPE = {
@@ -169,7 +163,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(server_info.get("name"), "local-dev-mcp")
         self.assertEqual(server_info.get("version"), self.server_version)
 
-    def test_legacy_initialize_and_all_28_tools(self) -> None:
+    def test_legacy_initialize_and_all_29_tools(self) -> None:
         async def run() -> None:
             async with httpx2.AsyncClient(timeout=20.0) as http_client:
                 async with streamable_http_client(self.url, http_client=http_client) as (read, write):
@@ -180,7 +174,7 @@ class ServerIntegrationTests(unittest.TestCase):
                         tools = await session.list_tools()
                         names = {t.name for t in tools.tools}
                         self.assertEqual(names, EXPECTED_TOOLS)
-                        self.assertEqual(len(names), 36)
+                        self.assertEqual(len(names), 29)
                         res = await session.call_tool("system_info", {})
                         self.assertFalse(res.is_error)
                         payload = json.loads(res.content[0].text)
@@ -230,7 +224,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(code, 200, body)
         tools = body["result"]["tools"]
         self.assertEqual({t["name"] for t in tools}, EXPECTED_TOOLS)
-        self.assertEqual(len(tools), 36)
+        self.assertEqual(len(tools), 29)
 
         call_payload = {
             "jsonrpc": "2.0",
