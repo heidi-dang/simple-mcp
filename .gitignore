@@ -19,3 +19,4 @@ audit.jsonl
 .vscode/
 
 data/bus_events.sqlite*
+*.sqlite*
