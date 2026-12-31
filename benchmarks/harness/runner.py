@@ -55,3 +55,43 @@ def load_corpus_json(path: str | Path) -> list[dict[str, Any]]:
     if isinstance(data, dict):
         return data["fixtures"]
     return data
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI: corpus JSON -> benchmark artifact JSON."""
+    import argparse
+    import subprocess
+    import sys
+
+    from .metrics import TiktokenTokenizer
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--corpus", default="benchmarks/harness/minimal_corpus.json")
+    parser.add_argument("--out", default="-")
+    parser.add_argument("--git-sha", default=None)
+    parser.add_argument("--generated-by", default="local", choices=("local", "ci"))
+    args = parser.parse_args(argv)
+    sha = args.git_sha
+    if not sha:
+        try:
+            sha = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], text=True, timeout=5
+            ).strip()
+        except Exception:
+            sha = "unknown"
+    artifact = run_corpus(
+        load_corpus_json(args.corpus),
+        TiktokenTokenizer(),
+        git_sha=sha,
+        generated_by=args.generated_by,
+    )
+    text = json.dumps(artifact, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    if args.out == "-":
+        sys.stdout.write(text)
+    else:
+        Path(args.out).write_text(text, encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

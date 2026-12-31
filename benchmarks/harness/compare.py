@@ -56,3 +56,37 @@ def compare_artifacts(
         "regressions": regressions,
         "improvements": improvements,
     }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI: exact gate of candidate artifact vs committed baseline."""
+    import argparse
+    import json
+    import sys
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline", default="benchmarks/baseline.json")
+    parser.add_argument("--candidate", required=True)
+    args = parser.parse_args(argv)
+    baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
+    candidate = json.loads(Path(args.candidate).read_text(encoding="utf-8"))
+    try:
+        report = compare_artifacts(baseline, candidate)
+    except VersionMismatch as exc:
+        print(f"benchmark gate: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(report, indent=2, sort_keys=True))
+    if not report["ok"]:
+        print(
+            "benchmark gate FAILED: output size increased. If intentional, "
+            "land an explicit baseline-update PR with rationale and "
+            "other-side review.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
