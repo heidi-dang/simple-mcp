@@ -1,4 +1,4 @@
-"""Benchmark harness for simple-mcp (spec v1, [muse] claim)."""
+"""Benchmark harness for simple-mcp (spec v1)."""
 
 from .compare import VersionMismatch, compare_artifacts
 from .metrics import TOKENIZER_NAME, TiktokenTokenizer, measure_fixture
