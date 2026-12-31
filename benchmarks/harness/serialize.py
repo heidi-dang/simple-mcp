@@ -16,23 +16,11 @@ SERIALIZATION_VERSION = 1
 
 VOLATILE_KEYS = frozenset(
     {
-        "id",
-        "request_id",
-        "requestId",
         "timestamp",
-        "created_at",
-        "updated_at",
         "duration_ms",
         "elapsed_ms",
-        "hostname",
         "pid",
-        "port",
         "session_id",
-        "sessionId",
-        "git_sha",
-        "sha",
-        "path",
-        "cwd",
         "tmp_path",
     }
 )
@@ -42,12 +30,11 @@ VOLATILE_KEYS = frozenset(
 def normalize(value: Any) -> Any:
     """Return a copy with volatile fields replaced by a fixed placeholder."""
     if isinstance(value, dict):
-        # Volatile keys are dropped entirely: presence/absence must not
-        # change the numbers either.
+        # Volatile values are replaced with a fixed placeholder, retaining
+        # keys so measured size stays close to the real wire size.
         return {
-            key: normalize(item)
+            key: ("<volatile>" if key in VOLATILE_KEYS else normalize(item))
             for key, item in value.items()
-            if key not in VOLATILE_KEYS
         }
     if isinstance(value, list):
         return [normalize(item) for item in value]
