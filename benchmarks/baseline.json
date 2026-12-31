@@ -1,59 +1,157 @@
 {
   "category_totals": {
-    "acceptance": {
+    "directory": {
       "envelope": {
-        "tokens": 42,
-        "wire_bytes": 163
+        "tokens": 5876,
+        "wire_bytes": 14736
       },
       "payload": {
-        "tokens": 42,
-        "wire_bytes": 163
+        "tokens": 5876,
+        "wire_bytes": 14736
       },
       "transcript": {
-        "tokens": 89,
-        "wire_bytes": 315
+        "tokens": 5980,
+        "wire_bytes": 15086
+      }
+    },
+    "error": {
+      "envelope": {
+        "tokens": 131,
+        "wire_bytes": 502
+      },
+      "payload": {
+        "tokens": 131,
+        "wire_bytes": 502
+      },
+      "transcript": {
+        "tokens": 361,
+        "wire_bytes": 1235
       }
     },
     "exec": {
       "envelope": {
-        "tokens": 44,
-        "wire_bytes": 167
+        "tokens": 41146,
+        "wire_bytes": 137496
       },
       "payload": {
-        "tokens": 44,
-        "wire_bytes": 167
+        "tokens": 41146,
+        "wire_bytes": 137496
       },
       "transcript": {
-        "tokens": 94,
-        "wire_bytes": 335
+        "tokens": 41555,
+        "wire_bytes": 138907
       }
     },
-    "system_info": {
+    "git": {
       "envelope": {
-        "tokens": 42,
-        "wire_bytes": 168
+        "tokens": 27515,
+        "wire_bytes": 98524
       },
       "payload": {
-        "tokens": 42,
-        "wire_bytes": 168
+        "tokens": 27515,
+        "wire_bytes": 98524
       },
       "transcript": {
-        "tokens": 89,
-        "wire_bytes": 319
+        "tokens": 27784,
+        "wire_bytes": 99389
       }
     },
-    "tools_list": {
+    "json": {
       "envelope": {
-        "tokens": 43,
-        "wire_bytes": 171
+        "tokens": 13999,
+        "wire_bytes": 61246
       },
       "payload": {
-        "tokens": 25,
-        "wire_bytes": 101
+        "tokens": 13999,
+        "wire_bytes": 61246
       },
       "transcript": {
-        "tokens": 82,
-        "wire_bytes": 287
+        "tokens": 14097,
+        "wire_bytes": 61572
+      }
+    },
+    "read": {
+      "envelope": {
+        "tokens": 21565,
+        "wire_bytes": 86436
+      },
+      "payload": {
+        "tokens": 21565,
+        "wire_bytes": 86436
+      },
+      "transcript": {
+        "tokens": 21727,
+        "wire_bytes": 86976
+      }
+    },
+    "result": {
+      "envelope": {
+        "tokens": 857,
+        "wire_bytes": 2936
+      },
+      "payload": {
+        "tokens": 857,
+        "wire_bytes": 2936
+      },
+      "transcript": {
+        "tokens": 961,
+        "wire_bytes": 3276
+      }
+    },
+    "search": {
+      "envelope": {
+        "tokens": 16886,
+        "wire_bytes": 68452
+      },
+      "payload": {
+        "tokens": 16886,
+        "wire_bytes": 68452
+      },
+      "transcript": {
+        "tokens": 17054,
+        "wire_bytes": 69013
+      }
+    },
+    "system": {
+      "envelope": {
+        "tokens": 127,
+        "wire_bytes": 447
+      },
+      "payload": {
+        "tokens": 127,
+        "wire_bytes": 447
+      },
+      "transcript": {
+        "tokens": 174,
+        "wire_bytes": 598
+      }
+    },
+    "test": {
+      "envelope": {
+        "tokens": 5590,
+        "wire_bytes": 17222
+      },
+      "payload": {
+        "tokens": 5590,
+        "wire_bytes": 17222
+      },
+      "transcript": {
+        "tokens": 5694,
+        "wire_bytes": 17566
+      }
+    },
+    "tools-list": {
+      "envelope": {
+        "tokens": 7176,
+        "wire_bytes": 32580
+      },
+      "payload": {
+        "tokens": 7174,
+        "wire_bytes": 32570
+      },
+      "transcript": {
+        "tokens": 7216,
+        "wire_bytes": 32696
       }
     }
   },
@@ -61,158 +159,1058 @@
   "environment_id": "local",
   "fixtures": [
     {
-      "category": "tools_list",
+      "category": "tools-list",
       "derived_overhead": {
-        "envelope_minus_payload_tokens": 18,
-        "transcript_minus_envelope_tokens": 39
-      },
-      "duplication": {
-        "content_tokens": 1,
-        "structured_tokens": 1
-      },
-      "id": "tools.list.small",
-      "lossiness_class": "must-not-truncate",
-      "scopes": {
-        "envelope": {
-          "tokens": 43,
-          "wire_bytes": 171
-        },
-        "payload": {
-          "tokens": 25,
-          "wire_bytes": 101
-        },
-        "transcript": {
-          "tokens": 82,
-          "wire_bytes": 287
-        }
-      },
-      "size_band": "small",
-      "tool": null,
-      "variant": null
-    },
-    {
-      "category": "system_info",
-      "derived_overhead": {
-        "envelope_minus_payload_tokens": 0,
-        "transcript_minus_envelope_tokens": 47
-      },
-      "duplication": {
-        "content_tokens": 22,
-        "structured_tokens": 11
-      },
-      "id": "system.info.small",
-      "lossiness_class": "lossless",
-      "scopes": {
-        "envelope": {
-          "tokens": 42,
-          "wire_bytes": 168
-        },
-        "payload": {
-          "tokens": 42,
-          "wire_bytes": 168
-        },
-        "transcript": {
-          "tokens": 89,
-          "wire_bytes": 319
-        }
-      },
-      "size_band": "small",
-      "tool": null,
-      "variant": null
-    },
-    {
-      "category": "exec",
-      "derived_overhead": {
-        "envelope_minus_payload_tokens": 0,
-        "transcript_minus_envelope_tokens": 50
-      },
-      "duplication": {
-        "content_tokens": 19,
-        "structured_tokens": 16
-      },
-      "id": "exec.failure.small",
-      "lossiness_class": "must-not-truncate",
-      "scopes": {
-        "envelope": {
-          "tokens": 44,
-          "wire_bytes": 167
-        },
-        "payload": {
-          "tokens": 44,
-          "wire_bytes": 167
-        },
-        "transcript": {
-          "tokens": 94,
-          "wire_bytes": 335
-        }
-      },
-      "size_band": "small",
-      "tool": null,
-      "variant": null
-    },
-    {
-      "category": "acceptance",
-      "derived_overhead": {
-        "envelope_minus_payload_tokens": 0,
-        "transcript_minus_envelope_tokens": 47
-      },
-      "duplication": {
-        "content_tokens": 11,
-        "structured_tokens": 22
-      },
-      "id": "volatile.fields",
-      "lossiness_class": "lossless",
-      "scopes": {
-        "envelope": {
-          "tokens": 42,
-          "wire_bytes": 163
-        },
-        "payload": {
-          "tokens": 42,
-          "wire_bytes": 163
-        },
-        "transcript": {
-          "tokens": 89,
-          "wire_bytes": 315
-        }
-      },
-      "size_band": "tiny",
-      "tool": null,
-      "variant": null
-    },
-    {
-      "category": "handshake",
-      "derived_overhead": {
-        "envelope_minus_payload_tokens": 0,
+        "envelope_minus_payload_tokens": 2,
         "transcript_minus_envelope_tokens": 40
       },
       "duplication": {
         "content_tokens": 1,
         "structured_tokens": 1
       },
-      "id": "handshake.discover",
+      "id": "tools-list.full",
       "lossiness_class": "must-not-truncate",
       "scopes": {
         "envelope": {
-          "tokens": 31,
-          "wire_bytes": 115
+          "tokens": 7176,
+          "wire_bytes": 32580
         },
         "payload": {
-          "tokens": 31,
-          "wire_bytes": 115
+          "tokens": 7174,
+          "wire_bytes": 32570
         },
         "transcript": {
-          "tokens": 71,
-          "wire_bytes": 236
+          "tokens": 7216,
+          "wire_bytes": 32696
+        }
+      },
+      "size_band": "large",
+      "tool": "tools/list",
+      "variant": null
+    },
+    {
+      "category": "handshake",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 68
+      },
+      "duplication": {
+        "content_tokens": 1,
+        "structured_tokens": 1
+      },
+      "id": "init.handshake",
+      "lossiness_class": "must-not-truncate",
+      "scopes": {
+        "envelope": {
+          "tokens": 123,
+          "wire_bytes": 630
+        },
+        "payload": {
+          "tokens": 123,
+          "wire_bytes": 630
+        },
+        "transcript": {
+          "tokens": 191,
+          "wire_bytes": 851
         }
       },
       "size_band": "small",
-      "tool": null,
+      "tool": "initialize",
+      "variant": null
+    },
+    {
+      "category": "system",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 47
+      },
+      "duplication": {
+        "content_tokens": 72,
+        "structured_tokens": 46
+      },
+      "id": "sys.info",
+      "lossiness_class": "lossless",
+      "scopes": {
+        "envelope": {
+          "tokens": 127,
+          "wire_bytes": 447
+        },
+        "payload": {
+          "tokens": 127,
+          "wire_bytes": 447
+        },
+        "transcript": {
+          "tokens": 174,
+          "wire_bytes": 598
+        }
+      },
+      "size_band": "tiny",
+      "tool": "system_info",
+      "variant": null
+    },
+    {
+      "category": "read",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 54
+      },
+      "duplication": {
+        "content_tokens": 580,
+        "structured_tokens": 1
+      },
+      "id": "read.small",
+      "lossiness_class": "lossless",
+      "scopes": {
+        "envelope": {
+          "tokens": 587,
+          "wire_bytes": 2547
+        },
+        "payload": {
+          "tokens": 587,
+          "wire_bytes": 2547
+        },
+        "transcript": {
+          "tokens": 641,
+          "wire_bytes": 2727
+        }
+      },
+      "size_band": "small",
+      "tool": "read_file",
+      "variant": null
+    },
+    {
+      "category": "read",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 54
+      },
+      "duplication": {
+        "content_tokens": 16027,
+        "structured_tokens": 1
+      },
+      "id": "read.large-code",
+      "lossiness_class": "previewable",
+      "scopes": {
+        "envelope": {
+          "tokens": 16034,
+          "wire_bytes": 66255
+        },
+        "payload": {
+          "tokens": 16034,
+          "wire_bytes": 66255
+        },
+        "transcript": {
+          "tokens": 16088,
+          "wire_bytes": 66435
+        }
+      },
+      "size_band": "large",
+      "tool": "read_file",
+      "variant": null
+    },
+    {
+      "category": "read",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 54
+      },
+      "duplication": {
+        "content_tokens": 4937,
+        "structured_tokens": 1
+      },
+      "id": "read.unicode",
+      "lossiness_class": "previewable",
+      "scopes": {
+        "envelope": {
+          "tokens": 4944,
+          "wire_bytes": 17634
+        },
+        "payload": {
+          "tokens": 4944,
+          "wire_bytes": 17634
+        },
+        "transcript": {
+          "tokens": 4998,
+          "wire_bytes": 17814
+        }
+      },
+      "size_band": "medium",
+      "tool": "read_file",
+      "variant": null
+    },
+    {
+      "category": "directory",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 52
+      },
+      "duplication": {
+        "content_tokens": 112,
+        "structured_tokens": 1
+      },
+      "id": "dir.small",
+      "lossiness_class": "lossless",
+      "scopes": {
+        "envelope": {
+          "tokens": 119,
+          "wire_bytes": 310
+        },
+        "payload": {
+          "tokens": 119,
+          "wire_bytes": 310
+        },
+        "transcript": {
+          "tokens": 171,
+          "wire_bytes": 485
+        }
+      },
+      "size_band": "tiny",
+      "tool": "list_directory",
+      "variant": null
+    },
+    {
+      "category": "directory",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 52
+      },
+      "duplication": {
+        "content_tokens": 5750,
+        "structured_tokens": 1
+      },
+      "id": "dir.large",
+      "lossiness_class": "previewable",
+      "scopes": {
+        "envelope": {
+          "tokens": 5757,
+          "wire_bytes": 14426
+        },
+        "payload": {
+          "tokens": 5757,
+          "wire_bytes": 14426
+        },
+        "transcript": {
+          "tokens": 5809,
+          "wire_bytes": 14601
+        }
+      },
+      "size_band": "medium",
+      "tool": "list_directory",
+      "variant": null
+    },
+    {
+      "category": "search",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 56
+      },
+      "duplication": {
+        "content_tokens": 609,
+        "structured_tokens": 1
+      },
+      "id": "search.few",
+      "lossiness_class": "lossless",
+      "scopes": {
+        "envelope": {
+          "tokens": 616,
+          "wire_bytes": 2560
+        },
+        "payload": {
+          "tokens": 616,
+          "wire_bytes": 2560
+        },
+        "transcript": {
+          "tokens": 672,
+          "wire_bytes": 2747
+        }
+      },
+      "size_band": "small",
+      "tool": "search_files",
+      "variant": null
+    },
+    {
+      "category": "search",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 56
+      },
+      "duplication": {
+        "content_tokens": 16234,
+        "structured_tokens": 1
+      },
+      "id": "search.many",
+      "lossiness_class": "previewable",
+      "scopes": {
+        "envelope": {
+          "tokens": 16241,
+          "wire_bytes": 65783
+        },
+        "payload": {
+          "tokens": 16241,
+          "wire_bytes": 65783
+        },
+        "transcript": {
+          "tokens": 16297,
+          "wire_bytes": 65970
+        }
+      },
+      "size_band": "large",
+      "tool": "search_files",
+      "variant": null
+    },
+    {
+      "category": "search",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 56
+      },
+      "duplication": {
+        "content_tokens": 22,
+        "structured_tokens": 1
+      },
+      "id": "search.no-matches",
+      "lossiness_class": "lossless",
+      "scopes": {
+        "envelope": {
+          "tokens": 29,
+          "wire_bytes": 109
+        },
+        "payload": {
+          "tokens": 29,
+          "wire_bytes": 109
+        },
+        "transcript": {
+          "tokens": 85,
+          "wire_bytes": 296
+        }
+      },
+      "size_band": "tiny",
+      "tool": "search_files",
+      "variant": null
+    },
+    {
+      "category": "exec",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 51
+      },
+      "duplication": {
+        "content_tokens": 12,
+        "structured_tokens": 14
+      },
+      "id": "exec.success-small",
+      "lossiness_class": "lossless",
+      "scopes": {
+        "envelope": {
+          "tokens": 35,
+          "wire_bytes": 137
+        },
+        "payload": {
+          "tokens": 35,
+          "wire_bytes": 137
+        },
+        "transcript": {
+          "tokens": 86,
+          "wire_bytes": 313
+        }
+      },
+      "size_band": "tiny",
+      "tool": "run_command",
+      "variant": null
+    },
+    {
+      "category": "exec",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 51
+      },
+      "duplication": {
+        "content_tokens": 676,
+        "structured_tokens": 25
+      },
+      "id": "exec.failure",
+      "lossiness_class": "must-not-truncate",
+      "scopes": {
+        "envelope": {
+          "tokens": 710,
+          "wire_bytes": 2632
+        },
+        "payload": {
+          "tokens": 710,
+          "wire_bytes": 2632
+        },
+        "transcript": {
+          "tokens": 761,
+          "wire_bytes": 2808
+        }
+      },
+      "size_band": "small",
+      "tool": "run_command",
+      "variant": null
+    },
+    {
+      "category": "exec",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 51
+      },
+      "duplication": {
+        "content_tokens": 1914,
+        "structured_tokens": 3081
+      },
+      "id": "exec.stdout-stderr",
+      "lossiness_class": "previewable",
+      "scopes": {
+        "envelope": {
+          "tokens": 5004,
+          "wire_bytes": 21497
+        },
+        "payload": {
+          "tokens": 5004,
+          "wire_bytes": 21497
+        },
+        "transcript": {
+          "tokens": 5055,
+          "wire_bytes": 21673
+        }
+      },
+      "size_band": "medium",
+      "tool": "run_command",
+      "variant": null
+    },
+    {
+      "category": "exec",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 51
+      },
+      "duplication": {
+        "content_tokens": 2002,
+        "structured_tokens": 6
+      },
+      "id": "exec.long-lines",
+      "lossiness_class": "previewable",
+      "scopes": {
+        "envelope": {
+          "tokens": 2017,
+          "wire_bytes": 14493
+        },
+        "payload": {
+          "tokens": 2017,
+          "wire_bytes": 14493
+        },
+        "transcript": {
+          "tokens": 2068,
+          "wire_bytes": 14670
+        }
+      },
+      "size_band": "medium",
+      "tool": "run_command",
+      "variant": null
+    },
+    {
+      "category": "exec",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 51
+      },
+      "duplication": {
+        "content_tokens": 679,
+        "structured_tokens": 6
+      },
+      "id": "exec.no-trailing-newline",
+      "lossiness_class": "lossless",
+      "scopes": {
+        "envelope": {
+          "tokens": 694,
+          "wire_bytes": 2560
+        },
+        "payload": {
+          "tokens": 694,
+          "wire_bytes": 2560
+        },
+        "transcript": {
+          "tokens": 745,
+          "wire_bytes": 2737
+        }
+      },
+      "size_band": "small",
+      "tool": "run_command",
+      "variant": null
+    },
+    {
+      "category": "exec",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 52
+      },
+      "duplication": {
+        "content_tokens": 9679,
+        "structured_tokens": 6
+      },
+      "id": "exec.binary-ish",
+      "lossiness_class": "must-not-truncate",
+      "scopes": {
+        "envelope": {
+          "tokens": 9694,
+          "wire_bytes": 14299
+        },
+        "payload": {
+          "tokens": 9694,
+          "wire_bytes": 14299
+        },
+        "transcript": {
+          "tokens": 9746,
+          "wire_bytes": 14476
+        }
+      },
+      "size_band": "medium",
+      "tool": "run_command",
+      "variant": null
+    },
+    {
+      "category": "exec",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 51
+      },
+      "duplication": {
+        "content_tokens": 4824,
+        "structured_tokens": 6
+      },
+      "id": "exec.ansi-control",
+      "lossiness_class": "previewable",
+      "scopes": {
+        "envelope": {
+          "tokens": 4839,
+          "wire_bytes": 16100
+        },
+        "payload": {
+          "tokens": 4839,
+          "wire_bytes": 16100
+        },
+        "transcript": {
+          "tokens": 4890,
+          "wire_bytes": 16276
+        }
+      },
+      "size_band": "medium",
+      "tool": "run_command",
+      "variant": null
+    },
+    {
+      "category": "exec",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 51
+      },
+      "duplication": {
+        "content_tokens": 18138,
+        "structured_tokens": 6
+      },
+      "id": "exec.large-log",
+      "lossiness_class": "previewable",
+      "scopes": {
+        "envelope": {
+          "tokens": 18153,
+          "wire_bytes": 65778
+        },
+        "payload": {
+          "tokens": 18153,
+          "wire_bytes": 65778
+        },
+        "transcript": {
+          "tokens": 18204,
+          "wire_bytes": 65954
+        }
+      },
+      "size_band": "large",
+      "tool": "run_command",
+      "variant": null
+    },
+    {
+      "category": "git",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 53
+      },
+      "duplication": {
+        "content_tokens": 21,
+        "structured_tokens": 1
+      },
+      "id": "git.status-clean",
+      "lossiness_class": "lossless",
+      "scopes": {
+        "envelope": {
+          "tokens": 28,
+          "wire_bytes": 111
+        },
+        "payload": {
+          "tokens": 28,
+          "wire_bytes": 111
+        },
+        "transcript": {
+          "tokens": 81,
+          "wire_bytes": 283
+        }
+      },
+      "size_band": "tiny",
+      "tool": "git_status",
+      "variant": null
+    },
+    {
+      "category": "git",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 53
+      },
+      "duplication": {
+        "content_tokens": 3753,
+        "structured_tokens": 1
+      },
+      "id": "git.status-dirty",
+      "lossiness_class": "previewable",
+      "scopes": {
+        "envelope": {
+          "tokens": 3760,
+          "wire_bytes": 14429
+        },
+        "payload": {
+          "tokens": 3760,
+          "wire_bytes": 14429
+        },
+        "transcript": {
+          "tokens": 3813,
+          "wire_bytes": 14601
+        }
+      },
+      "size_band": "medium",
+      "tool": "git_status",
+      "variant": null
+    },
+    {
+      "category": "git",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 53
+      },
+      "duplication": {
+        "content_tokens": 762,
+        "structured_tokens": 1
+      },
+      "id": "git.diff-small",
+      "lossiness_class": "lossless",
+      "scopes": {
+        "envelope": {
+          "tokens": 769,
+          "wire_bytes": 2654
+        },
+        "payload": {
+          "tokens": 769,
+          "wire_bytes": 2654
+        },
+        "transcript": {
+          "tokens": 822,
+          "wire_bytes": 2824
+        }
+      },
+      "size_band": "small",
+      "tool": "git_diff",
+      "variant": null
+    },
+    {
+      "category": "git",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 53
+      },
+      "duplication": {
+        "content_tokens": 19620,
+        "structured_tokens": 1
+      },
+      "id": "git.diff-large",
+      "lossiness_class": "previewable",
+      "scopes": {
+        "envelope": {
+          "tokens": 19627,
+          "wire_bytes": 67054
+        },
+        "payload": {
+          "tokens": 19627,
+          "wire_bytes": 67054
+        },
+        "transcript": {
+          "tokens": 19680,
+          "wire_bytes": 67224
+        }
+      },
+      "size_band": "large",
+      "tool": "git_diff",
+      "variant": null
+    },
+    {
+      "category": "git",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 57
+      },
+      "duplication": {
+        "content_tokens": 3324,
+        "structured_tokens": 1
+      },
+      "id": "git.log",
+      "lossiness_class": "previewable",
+      "scopes": {
+        "envelope": {
+          "tokens": 3331,
+          "wire_bytes": 14276
+        },
+        "payload": {
+          "tokens": 3331,
+          "wire_bytes": 14276
+        },
+        "transcript": {
+          "tokens": 3388,
+          "wire_bytes": 14457
+        }
+      },
+      "size_band": "medium",
+      "tool": "git_log",
+      "variant": null
+    },
+    {
+      "category": "test",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 52
+      },
+      "duplication": {
+        "content_tokens": 822,
+        "structured_tokens": 14
+      },
+      "id": "test.pass",
+      "lossiness_class": "lossless",
+      "scopes": {
+        "envelope": {
+          "tokens": 845,
+          "wire_bytes": 2601
+        },
+        "payload": {
+          "tokens": 845,
+          "wire_bytes": 2601
+        },
+        "transcript": {
+          "tokens": 897,
+          "wire_bytes": 2773
+        }
+      },
+      "size_band": "small",
+      "tool": "run_tests",
+      "variant": null
+    },
+    {
+      "category": "test",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 52
+      },
+      "duplication": {
+        "content_tokens": 4722,
+        "structured_tokens": 14
+      },
+      "id": "test.fail",
+      "lossiness_class": "must-not-truncate",
+      "scopes": {
+        "envelope": {
+          "tokens": 4745,
+          "wire_bytes": 14621
+        },
+        "payload": {
+          "tokens": 4745,
+          "wire_bytes": 14621
+        },
+        "transcript": {
+          "tokens": 4797,
+          "wire_bytes": 14793
+        }
+      },
+      "size_band": "medium",
+      "tool": "run_tests",
+      "variant": null
+    },
+    {
+      "category": "json",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 49
+      },
+      "duplication": {
+        "content_tokens": 2242,
+        "structured_tokens": 1672
+      },
+      "id": "json.structured-duplicated",
+      "lossiness_class": "lossless",
+      "scopes": {
+        "envelope": {
+          "tokens": 3923,
+          "wire_bytes": 16470
+        },
+        "payload": {
+          "tokens": 3923,
+          "wire_bytes": 16470
+        },
+        "transcript": {
+          "tokens": 3972,
+          "wire_bytes": 16633
+        }
+      },
+      "size_band": "medium",
+      "tool": "fixture_query",
+      "variant": null
+    },
+    {
+      "category": "json",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 49
+      },
+      "duplication": {
+        "content_tokens": 14,
+        "structured_tokens": 10053
+      },
+      "id": "json.nested-large",
+      "lossiness_class": "previewable",
+      "scopes": {
+        "envelope": {
+          "tokens": 10076,
+          "wire_bytes": 44776
+        },
+        "payload": {
+          "tokens": 10076,
+          "wire_bytes": 44776
+        },
+        "transcript": {
+          "tokens": 10125,
+          "wire_bytes": 44939
+        }
+      },
+      "size_band": "large",
+      "tool": "fixture_query",
+      "variant": null
+    },
+    {
+      "category": "error",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 47
+      },
+      "duplication": {
+        "content_tokens": 18,
+        "structured_tokens": 5
+      },
+      "id": "error.validation",
+      "lossiness_class": "must-not-truncate",
+      "scopes": {
+        "envelope": {
+          "tokens": 32,
+          "wire_bytes": 124
+        },
+        "payload": {
+          "tokens": 32,
+          "wire_bytes": 124
+        },
+        "transcript": {
+          "tokens": 79,
+          "wire_bytes": 277
+        }
+      },
+      "size_band": "tiny",
+      "tool": "fixture_query",
+      "variant": null
+    },
+    {
+      "category": "error",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 47
+      },
+      "duplication": {
+        "content_tokens": 19,
+        "structured_tokens": 5
+      },
+      "id": "error.not-found",
+      "lossiness_class": "must-not-truncate",
+      "scopes": {
+        "envelope": {
+          "tokens": 33,
+          "wire_bytes": 116
+        },
+        "payload": {
+          "tokens": 33,
+          "wire_bytes": 116
+        },
+        "transcript": {
+          "tokens": 80,
+          "wire_bytes": 269
+        }
+      },
+      "size_band": "tiny",
+      "tool": "fixture_query",
+      "variant": null
+    },
+    {
+      "category": "error",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 47
+      },
+      "duplication": {
+        "content_tokens": 1,
+        "structured_tokens": 1
+      },
+      "id": "error.auth",
+      "lossiness_class": "must-not-truncate",
+      "scopes": {
+        "envelope": {
+          "tokens": 14,
+          "wire_bytes": 52
+        },
+        "payload": {
+          "tokens": 14,
+          "wire_bytes": 52
+        },
+        "transcript": {
+          "tokens": 61,
+          "wire_bytes": 202
+        }
+      },
+      "size_band": "tiny",
+      "tool": "system_info",
+      "variant": null
+    },
+    {
+      "category": "error",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 47
+      },
+      "duplication": {
+        "content_tokens": 25,
+        "structured_tokens": 5
+      },
+      "id": "error.timeout",
+      "lossiness_class": "must-not-truncate",
+      "scopes": {
+        "envelope": {
+          "tokens": 39,
+          "wire_bytes": 159
+        },
+        "payload": {
+          "tokens": 39,
+          "wire_bytes": 159
+        },
+        "transcript": {
+          "tokens": 86,
+          "wire_bytes": 312
+        }
+      },
+      "size_band": "tiny",
+      "tool": "fixture_query",
+      "variant": null
+    },
+    {
+      "category": "error",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 42
+      },
+      "duplication": {
+        "content_tokens": 1,
+        "structured_tokens": 1
+      },
+      "id": "error.malformed",
+      "lossiness_class": "must-not-truncate",
+      "scopes": {
+        "envelope": {
+          "tokens": 13,
+          "wire_bytes": 51
+        },
+        "payload": {
+          "tokens": 13,
+          "wire_bytes": 51
+        },
+        "transcript": {
+          "tokens": 55,
+          "wire_bytes": 175
+        }
+      },
+      "size_band": "tiny",
+      "tool": 42,
+      "variant": null
+    },
+    {
+      "category": "result",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 49
+      },
+      "duplication": {
+        "content_tokens": 9,
+        "structured_tokens": 1
+      },
+      "id": "result.empty",
+      "lossiness_class": "lossless",
+      "scopes": {
+        "envelope": {
+          "tokens": 16,
+          "wire_bytes": 55
+        },
+        "payload": {
+          "tokens": 16,
+          "wire_bytes": 55
+        },
+        "transcript": {
+          "tokens": 65,
+          "wire_bytes": 217
+        }
+      },
+      "size_band": "tiny",
+      "tool": "fixture_query",
+      "variant": null
+    },
+    {
+      "category": "result",
+      "derived_overhead": {
+        "envelope_minus_payload_tokens": 0,
+        "transcript_minus_envelope_tokens": 55
+      },
+      "duplication": {
+        "content_tokens": 834,
+        "structured_tokens": 1
+      },
+      "id": "result.unicode-escapes",
+      "lossiness_class": "lossless",
+      "scopes": {
+        "envelope": {
+          "tokens": 841,
+          "wire_bytes": 2881
+        },
+        "payload": {
+          "tokens": 841,
+          "wire_bytes": 2881
+        },
+        "transcript": {
+          "tokens": 896,
+          "wire_bytes": 3059
+        }
+      },
+      "size_band": "small",
+      "tool": "read_file",
       "variant": null
     }
   ],
   "generated_by": "local",
-  "git_sha": "cfa4d16b11d2f4155d47f6f2e76582d0681585ef",
+  "git_sha": "4e60e68619ae6b135d39d3fcee9d22f61a0a62ce",
   "latency": {
     "fixtures": {},
     "report_only": true

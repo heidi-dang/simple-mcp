@@ -36,7 +36,7 @@ jobs:
       - name: Generate benchmark artifact
         run: >-
           python -m benchmarks.harness.runner
-          --corpus benchmarks/harness/minimal_corpus.json
+          --corpus-v1
           --out benchmark-artifact.json
           --generated-by ci
       - name: Exact gate vs committed baseline
