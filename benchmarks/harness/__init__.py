@@ -2,7 +2,7 @@
 
 from .compare import VersionMismatch, compare_artifacts
 from .metrics import TOKENIZER_NAME, TiktokenTokenizer, measure_fixture
-from .runner import CORPUS_VERSION, SCHEMA_VERSION, load_corpus_json, run_corpus
+from .runner import CORPUS_VERSION, SCHEMA_VERSION, adapt_transcript, load_corpus_json, run_corpus
 from .serialize import SERIALIZATION_VERSION, canonical_bytes, canonical_dumps
 
 __all__ = [
@@ -12,6 +12,7 @@ __all__ = [
     "TOKENIZER_NAME",
     "TiktokenTokenizer",
     "VersionMismatch",
+    "adapt_transcript",
     "canonical_bytes",
     "canonical_dumps",
     "compare_artifacts",
