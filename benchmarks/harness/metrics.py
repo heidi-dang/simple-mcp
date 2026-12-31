@@ -30,15 +30,22 @@ class TiktokenTokenizer:
         return self._encoding.encode_ordinary(text)
 
 
-def payload_scope(result: dict[str, Any]) -> dict[str, Any]:
-    """content + structuredContent + isError, excluding wrapper/diagnostics."""
-    scope: dict[str, Any] = {}
-    for key in ("content", "structuredContent", "isError"):
-        if key in result:
-            scope[key] = result[key]
-    if "tools" in result:  # tools/list: payload is the tools array
-        scope["tools"] = result["tools"]
-    return scope
+def payload_scope(result: dict[str, Any]) -> Any:
+    """Payload per spec v1.
+
+    tools/list: the tools array only. Protocol error: the error object
+    itself. Otherwise content + structuredContent + isError, excluding
+    the JSON-RPC wrapper and diagnostics.
+    """
+    if "tools" in result:
+        return result["tools"]
+    if "code" in result and "message" in result:
+        return result
+    return {
+        key: result[key]
+        for key in ("content", "structuredContent", "isError")
+        if key in result
+    }
 
 
 def measure(value: Any, tokenizer: Tokenizer) -> dict[str, int]:
